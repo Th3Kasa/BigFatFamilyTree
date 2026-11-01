@@ -98,6 +98,21 @@ create trigger events_guard_author
   for each row execute function public.guard_events_author();
 
 -- ── storage: memory photos ──────────────────────────────────────────────────
+-- Photos this member uploaded to memories/<own id>/ that no memory uses (yet):
+-- picked and then abandoned. Uploads are capped on this count, so nobody can
+-- fill the storage quota with 5 MB files that never reach a memory. Definer, so
+-- it sees every memory's photos and not only the ones the caller may read.
+create or replace function public.my_loose_memory_photos()
+returns integer language sql stable security definer set search_path = public as $$
+  select count(*)::int
+  from storage.objects o
+  where o.bucket_id = 'photos'
+    and o.name like 'memories/' || auth.uid()::text || '/%'
+    and not exists (select 1 from public.events e where o.name = any (e.photo_paths));
+$$;
+revoke all on function public.my_loose_memory_photos() from public, anon;
+grant execute on function public.my_loose_memory_photos() to authenticated;
+
 drop policy if exists "photos_member_memory_insert" on storage.objects;
 drop policy if exists "photos_member_memory_delete" on storage.objects;
 
@@ -107,6 +122,8 @@ create policy "photos_member_memory_insert" on storage.objects
     and (select public.is_approved())
     and (storage.foldername(name))[1] = 'memories'
     and (storage.foldername(name))[2] = (select auth.uid())::text
+    -- Four memories' worth of photos waiting to be saved (MAX_MEMORY_PHOTOS = 6).
+    and (select public.my_loose_memory_photos()) < 24
   );
 
 create policy "photos_member_memory_delete" on storage.objects

@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { eventSchema } from "@/lib/validation/events";
 import type { ActionState } from "@/lib/actions/people";
@@ -59,8 +60,35 @@ export async function createEvent(
 
   if (error) return { success: false, error: writeErrorMessage(error) };
 
+  after(() => removeLooseMemoryPhotos(supabase, user.id));
   revalidatePath(`/person/${personId}`);
   return { success: true, id: data.id };
+}
+
+/** Photos picked for a memory but never saved are removed after this long. */
+const LOOSE_PHOTO_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Remove this member's memory photos that no memory uses and that are over a
+ * day old (picked, then the form was closed). Storage lets members list the
+ * bucket and delete only their own folder. Best effort.
+ */
+async function removeLooseMemoryPhotos(supabase: Awaited<ReturnType<typeof createClient>>, userId: string): Promise<void> {
+  const folder = `memories/${userId}`;
+  const { data: files, error } = await supabase.storage.from("photos").list(folder, { limit: 100 });
+  if (error || !files?.length) return;
+  const cutoff = Date.now() - LOOSE_PHOTO_MS;
+  const old = files
+    .filter((f) => f.created_at && Date.parse(f.created_at) < cutoff)
+    .map((f) => `${folder}/${f.name}`);
+  if (old.length === 0) return;
+  const { data: used, error: usedErr } = await supabase.from("events").select("photo_paths").overlaps("photo_paths", old);
+  if (usedErr) return;
+  const inUse = new Set((used ?? []).flatMap((e) => (e as { photo_paths: string[] }).photo_paths));
+  const loose = old.filter((p) => !inUse.has(p));
+  if (loose.length === 0) return;
+  const { error: rmErr } = await supabase.storage.from("photos").remove(loose);
+  if (rmErr) console.error("[events] could not remove unused memory photos:", rmErr.message);
 }
 
 /** The hidden photo_paths field: a JSON array of storage paths (anything else counts as none). */

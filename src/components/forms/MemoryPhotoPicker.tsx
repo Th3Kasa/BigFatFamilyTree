@@ -71,7 +71,17 @@ export function MemoryPhotoPicker({ lang, onChange, disabled, openOnMount }: Pro
       const path = `memories/${user.id}/${crypto.randomUUID()}.${ext}`;
       const { error: upErr } = await supabase.storage.from("photos").upload(path, blob, { upsert: false, contentType: blob.type || file.type });
       if (upErr) {
-        setError(t("A photo couldn't be uploaded. Please try again.", "تعذّر رفع إحدى الصور. حاول مرة أخرى."));
+        // Storage refuses once 24 photos are waiting for a memory that was never saved.
+        const capped = /row-level security|unauthorized|403/i.test(upErr.message);
+        setError(
+          capped
+            ? t(
+                "You have a lot of photos waiting in memories you didn't save. Save a memory, or try again tomorrow.",
+                "لديك صور كثيرة في ذكريات لم تُحفظ. احفظ ذكرى، أو حاول غدًا.",
+              )
+            : t("A photo couldn't be uploaded. Please try again.", "تعذّر رفع إحدى الصور. حاول مرة أخرى."),
+        );
+        if (capped) break;
         continue;
       }
       const preview = URL.createObjectURL(blob);
