@@ -60,35 +60,31 @@ export async function createEvent(
 
   if (error) return { success: false, error: writeErrorMessage(error) };
 
-  after(() => removeLooseMemoryPhotos(supabase, user.id));
+  after(() => removeLooseMemoryPhotos(supabase));
   revalidatePath(`/person/${personId}`);
   return { success: true, id: data.id };
 }
 
-/** Photos picked for a memory but never saved are removed after this long. */
-const LOOSE_PHOTO_MS = 24 * 60 * 60 * 1000;
-
 /**
- * Remove this member's memory photos that no memory uses and that are over a
- * day old (picked, then the form was closed). Storage lets members list the
- * bucket and delete only their own folder. Best effort.
+ * Remove the signed-in member's memory photos that no memory uses and that are
+ * over a day old (picked, then the form was closed): the database lists them
+ * (my_old_loose_memory_photos), and storage lets members delete only their own
+ * folder. Best effort.
  */
-async function removeLooseMemoryPhotos(supabase: Awaited<ReturnType<typeof createClient>>, userId: string): Promise<void> {
-  const folder = `memories/${userId}`;
-  const { data: files, error } = await supabase.storage.from("photos").list(folder, { limit: 100 });
-  if (error || !files?.length) return;
-  const cutoff = Date.now() - LOOSE_PHOTO_MS;
-  const old = files
-    .filter((f) => f.created_at && Date.parse(f.created_at) < cutoff)
-    .map((f) => `${folder}/${f.name}`);
-  if (old.length === 0) return;
-  const { data: used, error: usedErr } = await supabase.from("events").select("photo_paths").overlaps("photo_paths", old);
-  if (usedErr) return;
-  const inUse = new Set((used ?? []).flatMap((e) => (e as { photo_paths: string[] }).photo_paths));
-  const loose = old.filter((p) => !inUse.has(p));
-  if (loose.length === 0) return;
-  const { error: rmErr } = await supabase.storage.from("photos").remove(loose);
+async function removeLooseMemoryPhotos(supabase: Awaited<ReturnType<typeof createClient>>): Promise<void> {
+  const { data, error } = await supabase.rpc("my_old_loose_memory_photos");
+  if (error || !Array.isArray(data) || data.length === 0) return;
+  const paths = (data as unknown[]).filter((p): p is string => typeof p === "string");
+  const { error: rmErr } = await supabase.storage.from("photos").remove(paths);
   if (rmErr) console.error("[events] could not remove unused memory photos:", rmErr.message);
+}
+
+/** Run when the photo picker opens, so leftovers clear up even if no memory gets saved. */
+export async function tidyMemoryPhotos(): Promise<void> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return;
+  await removeLooseMemoryPhotos(supabase);
 }
 
 /** The hidden photo_paths field: a JSON array of storage paths (anything else counts as none). */

@@ -5,6 +5,7 @@ import { ImagePlus, Loader2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { resizeForUpload } from "@/lib/client/resize-image";
 import { MAX_MEMORY_PHOTOS } from "@/lib/validation/events";
+import { tidyMemoryPhotos } from "@/lib/actions/events";
 
 type Photo = { path: string; preview: string };
 
@@ -33,6 +34,11 @@ export function MemoryPhotoPicker({ lang, onChange, disabled, openOnMount }: Pro
   useEffect(() => {
     if (openOnMount) inputRef.current?.click();
   }, [openOnMount]);
+
+  // Clear away photos picked for memories that were never saved (over a day old).
+  useEffect(() => {
+    tidyMemoryPhotos().catch(() => {});
+  }, []);
 
   // Free the local previews when the form goes away.
   const previews = useRef<string[]>([]);

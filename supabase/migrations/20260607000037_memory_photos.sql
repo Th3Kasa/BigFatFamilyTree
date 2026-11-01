@@ -113,6 +113,22 @@ $$;
 revoke all on function public.my_loose_memory_photos() from public, anon;
 grant execute on function public.my_loose_memory_photos() to authenticated;
 
+-- The caller's own loose memory photos over a day old (oldest first), for the
+-- tidy-up in lib/actions/events.ts to remove.
+create or replace function public.my_old_loose_memory_photos()
+returns setof text language sql stable security definer set search_path = public as $$
+  select o.name
+  from storage.objects o
+  where o.bucket_id = 'photos'
+    and o.name like 'memories/' || auth.uid()::text || '/%'
+    and o.created_at < now() - interval '24 hours'
+    and not exists (select 1 from public.events e where o.name = any (e.photo_paths))
+  order by o.created_at
+  limit 100;
+$$;
+revoke all on function public.my_old_loose_memory_photos() from public, anon;
+grant execute on function public.my_old_loose_memory_photos() to authenticated;
+
 drop policy if exists "photos_member_memory_insert" on storage.objects;
 drop policy if exists "photos_member_memory_delete" on storage.objects;
 
