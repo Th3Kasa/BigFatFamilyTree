@@ -599,7 +599,10 @@ export async function buildPosterPdf(input: PosterInput): Promise<PosterResult> 
       { text: t("2. Lay them out like the map below. Each page's number is printed at its foot.", "2. رتّبها كما في الخريطة أدناه. رقم كل صفحة مطبوع في أسفلها."), size: 11, weight: 500, color: INK, align: "start" },
       { text: t("3. Cut along the dashed lines on each page's left and top edges.", "3. قصّ على الخط المتقطع في الحافتين اليسرى والعليا من كل صفحة."), size: 11, weight: 500, color: INK, align: "start" },
       {
-        text: t("4. Lay each page over the one before it, cut edge on the small marks, so the vines line up. Then tape.", "4. ضع كل صفحة فوق السابقة بحيث تلتقي الحافة المقصوصة بالعلامات الصغيرة وتتصل الأغصان، ثم ثبّتها بشريط لاصق."),
+        text: t(
+          "4. Lay each page over the page to its left and the page above it, cut edges on the small marks, so the vines line up. Then tape.",
+          "4. ضع كل صفحة فوق الصفحة التي على يسارها والصفحة التي فوقها، والحواف المقصوصة على العلامات الصغيرة، حتى تتصل الأغصان، ثم ثبّتها بشريط لاصق.",
+        ),
         size: 11,
         weight: 500,
         color: INK,
@@ -610,7 +613,12 @@ export async function buildPosterPdf(input: PosterInput): Promise<PosterResult> 
     page.drawImage(instructions, { x: lang === "ar" ? pw - m - textW : m, y: ph - m - textH, width: textW, height: textH });
 
     const box = { x: m, y: m + textH + 12, width: pw - 2 * m, height: ph - 2 * m - textH - 12 };
-    const view = mapView(bounds, box);
+    // Fit the joined sheets, not just the tree: the outer sheets' outlines include their share of the margin.
+    const joinedW = columns * (plan.contentWidth - PAGE_OVERLAP) + PAGE_OVERLAP;
+    const joinedH = rows * (plan.contentHeight - PAGE_OVERLAP) + PAGE_OVERLAP;
+    const sheetsMinX = bounds.minX - plan.offsetX / scale;
+    const sheetsMinY = bounds.minY - plan.offsetY / scale;
+    const view = mapView({ minX: sheetsMinX, minY: sheetsMinY, maxX: sheetsMinX + joinedW / scale, maxY: sheetsMinY + joinedH / scale }, box);
     drawPoster(page, view);
     // Each sheet's slice, numbered as it is printed.
     for (let r = 0; r < rows; r++) {
@@ -658,6 +666,9 @@ export async function buildPosterPdf(input: PosterInput): Promise<PosterResult> 
           const y = ph - (m + plan.contentHeight - PAGE_OVERLAP);
           page.drawLine({ start: { x: m - 2, y }, end: { x: m - 9, y }, ...mark });
           page.drawLine({ start: { x: pw - m + 2, y }, end: { x: pw - m + 9, y }, ...mark });
+          // Once this page's left margin is cut off and the next page covers its right one,
+          // these marks, just inside the left edge, are the ones still showing.
+          if (c > 0) page.drawLine({ start: { x: m + 2, y }, end: { x: m + 9, y }, ...mark });
         }
         const footer = t(
           `Page ${pageNumber(c, r)} of ${total} · row ${r + 1}, column ${c + 1}`,
