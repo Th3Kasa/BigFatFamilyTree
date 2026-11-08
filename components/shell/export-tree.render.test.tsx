@@ -69,19 +69,29 @@ describe("ExportTreeButton", () => {
 });
 
 describe("TreeExportDialog", () => {
-  test("offers A3 to A0, says how readable each is, and picks the best fit", async () => {
+  test("asks for a name size and a paper, says how many pages that makes, and updates as you choose", async () => {
     await openDialog("en", async () => ({ ok: true, people: [person("a"), person("b")], relationships: [] }));
-    expect(radios().map((r) => r.value)).toEqual(["A3", "A2", "A1", "A0"]);
-    expect(page()).toContain("Best fit");
-    expect(page()).toContain("Names read easily");
-    // Two people fit easily on the smallest sheet, so that's the one chosen.
-    expect(radios().find((r) => r.checked)?.value).toBe("A3");
+    const byName = (name: string) => radios().filter((r) => r.name === name);
+    expect(byName("name-size").map((r) => r.value)).toEqual(["large", "medium", "small"]);
+    expect(byName("paper").map((r) => r.value)).toEqual(["A4", "A3", "A2", "A1", "A0"]);
+    expect(byName("name-size").find((r) => r.checked)?.value).toBe("medium");
+    expect(byName("paper").find((r) => r.checked)?.value).toBe("A3");
+    // Two people fit on one sheet: no map page, a single-page download.
+    expect(page()).toContain("Fits on one A3 page.");
     expect(buttonNamed("Download A3 PDF")).toBeTruthy();
 
-    await act(async () => radios()[3].click());
-    expect(buttonNamed("Download A0 PDF")).toBeTruthy();
+    await act(async () => byName("paper")[0].click());
+    expect(page()).toContain("Fits on one A4 page.");
+    expect(buttonNamed("Download A4 PDF")).toBeTruthy();
   });
 
+  test("a wide family spreads over several pages plus a map page", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ ...person(`k${i}`), father_id: "dad" }));
+    await openDialog("en", async () => ({ ok: true, people: [person("dad"), ...many], relationships: [] }));
+    expect(page()).toMatch(/\d+ pages of A3 \(\d+ across, \d+ down\), plus a first page showing how to join them/);
+    expect(buttonNamed("Download A3 PDF")).toBeUndefined();
+    expect([...document.querySelectorAll("button")].some((b) => /^Download \d+-page PDF$/.test(b.textContent?.trim() ?? ""))).toBe(true);
+  });
   test("an unlinked account is told how to get access, with no retry", async () => {
     await openDialog("en", async () => ({ ok: false, reason: "not-linked" }));
     expect(page()).toContain("Ask an admin to link your account");
@@ -99,7 +109,7 @@ describe("TreeExportDialog", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(radios()).toHaveLength(4);
+    expect(radios()).toHaveLength(8);
   });
 
   test("an empty tree says so instead of offering a blank poster", async () => {
@@ -110,6 +120,6 @@ describe("TreeExportDialog", () => {
 
   test("speaks Arabic", async () => {
     await openDialog("ar", async () => ({ ok: true, people: [person("a")], relationships: [] }));
-    expect(page()).toContain("حجم الورق");
+    expect(page()).toContain("الورق الذي ستطبع عليه");
   });
 });

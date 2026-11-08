@@ -1,123 +1,146 @@
 import { describe, expect, test } from "vitest";
-import { PAPER_IDS, PAPERS, absolutePositions, fitPoster, legibility, nameSizePt, posterCards, recommendedPaper, rowCount, treeBounds, type Bounds } from "./poster-layout";
+import {
+  HEADER_UNITS,
+  NAME_SIZES,
+  NAME_UNITS,
+  PAGE_MARGIN,
+  PAGE_OVERLAP,
+  PAPER_IDS,
+  PAPERS,
+  TITLE_UNITS,
+  absolutePositions,
+  isVisible,
+  mapView,
+  planTiles,
+  posterBounds,
+  tileView,
+  type Bounds,
+} from "./poster-layout";
 import { NODE_HEIGHT, NODE_WIDTH } from "@/lib/graph/node-size";
 import type { GraphEdge, GraphNode } from "@/lib/graph/transform";
 
 const node = (id: string, x: number, y: number, parentId?: string) => ({ id, position: { x, y }, parentId }) as unknown as GraphNode;
 
+/** About the size of a 300-person family: very wide, seven rows. */
+const bigFamily: Bounds = { minX: 0, minY: -HEADER_UNITS, maxX: 25000, maxY: 1750 };
+const smallFamily: Bounds = { minX: 0, minY: -HEADER_UNITS, maxX: 1600, maxY: 600 };
+
 describe("absolutePositions", () => {
   test("reference cards are placed relative to their host", () => {
     const abs = absolutePositions([node("host", 100, 200), node("ref", 240, 0, "host")]);
-    expect(abs.get("ref")).toEqual({ x: 340, y: 200 });
+    expect(abs.get("ref")).toMatchObject({ x: 340, y: 200 });
   });
 });
 
-describe("treeBounds", () => {
-  test("covers every card, with room for leaves and low marriage lines", () => {
+describe("posterBounds", () => {
+  test("covers every card, the title above, leaves and low marriage lines", () => {
     const edges = [{ data: { lane: 2 } }] as unknown as GraphEdge[];
-    const b = treeBounds([node("a", 0, 0), node("b", 1000, 500)], edges);
+    const b = posterBounds([node("a", 0, 0), node("b", 3000, 500)], edges);
     expect(b.minX).toBeLessThan(0);
-    expect(b.maxX).toBeGreaterThan(1000 + NODE_WIDTH);
+    expect(b.maxX).toBeGreaterThan(3000 + NODE_WIDTH);
+    expect(b.minY).toBeLessThanOrEqual(-HEADER_UNITS);
     expect(b.maxY).toBeGreaterThan(500 + NODE_HEIGHT + 2 * 16);
   });
+
+  test("a tiny family is still wide enough for the title", () => {
+    const b = posterBounds([node("a", 0, 0)], []);
+    expect(b.maxX - b.minX).toBeGreaterThan(TITLE_UNITS.width);
+  });
+
   test("an empty tree still has a size", () => {
-    expect(treeBounds([], []).maxX).toBeGreaterThan(0);
+    expect(posterBounds([], []).maxX).toBeGreaterThan(0);
   });
 });
 
-describe("fitPoster", () => {
-  const wide: Bounds = { minX: 0, minY: 0, maxX: 8000, maxY: 1200 };
-  const tall: Bounds = { minX: 0, minY: 0, maxX: 900, maxY: 6000 };
-
-  test("a wide family prints landscape and a tall one portrait", () => {
-    expect(fitPoster(wide, "A2", 5).orientation).toBe("landscape");
-    expect(fitPoster(tall, "A2", 5).orientation).toBe("portrait");
-  });
-
-  test("everything stays on the sheet, inside the margins and under the title", () => {
-    for (const paper of PAPER_IDS) {
-      for (const b of [wide, tall]) {
-        const f = fitPoster(b, paper, 5);
-        const left = f.originX + b.minX * f.scale;
-        const right = f.originX + b.maxX * f.scale;
-        const top = f.originY + b.minY * f.scale;
-        const bottom = f.originY + (b.minY + f.treeHeight) * f.scale;
-        expect(left).toBeGreaterThanOrEqual(f.margin - 0.01);
-        expect(right).toBeLessThanOrEqual(f.pageWidth - f.margin + 0.01);
-        expect(top).toBeGreaterThanOrEqual(f.margin + f.headerHeight - 0.01);
-        expect(bottom).toBeLessThanOrEqual(f.pageHeight - f.margin + 0.01);
-      }
+describe("planTiles", () => {
+  test("names print at exactly the size chosen", () => {
+    for (const size of ["large", "medium", "small"] as const) {
+      expect(planTiles(bigFamily, "A3", size).scale * NAME_UNITS).toBeCloseTo(NAME_SIZES[size]);
     }
   });
 
-  test("bigger paper means bigger names, every step", () => {
-    const scales = PAPER_IDS.map((p) => fitPoster(wide, p, 5).scale);
-    for (let i = 1; i < scales.length; i++) expect(scales[i]).toBeGreaterThan(scales[i - 1]);
+  test("a big family takes several sheets; a small one fits on one with no map page", () => {
+    const big = planTiles(bigFamily, "A3", "medium");
+    expect(big.tiles).toBeGreaterThan(4);
+    expect(big.pages).toBe(big.tiles + 1);
+    const small = planTiles(smallFamily, "A3", "small");
+    expect(small.tiles).toBe(1);
+    expect(small.pages).toBe(1);
   });
 
-  test("a tiny family does not blow up to fill an A0 wall", () => {
-    expect(fitPoster({ minX: 0, minY: 0, maxX: 400, maxY: 200 }, "A0", 1).scale).toBeLessThanOrEqual(6);
+  test("bigger names mean more sheets; bigger paper means fewer", () => {
+    const sheets = (paper: (typeof PAPER_IDS)[number], size: "large" | "small") => planTiles(bigFamily, paper, size).tiles;
+    expect(sheets("A3", "large")).toBeGreaterThan(sheets("A3", "small"));
+    for (let i = 1; i < PAPER_IDS.length; i++) expect(sheets(PAPER_IDS[i], "large")).toBeLessThanOrEqual(sheets(PAPER_IDS[i - 1], "large"));
+  });
+
+  test("picks whichever way up needs fewer sheets", () => {
+    expect(planTiles(bigFamily, "A4", "medium").orientation).toBe("landscape");
+    expect(planTiles({ minX: 0, minY: -HEADER_UNITS, maxX: 1000, maxY: 9000 }, "A4", "medium").orientation).toBe("portrait");
+  });
+
+  test("the joined sheets are big enough for the whole poster", () => {
+    for (const paper of PAPER_IDS) {
+      const p = planTiles(bigFamily, paper, "large");
+      const joinedW = p.columns * (p.contentWidth - PAGE_OVERLAP) + PAGE_OVERLAP;
+      const joinedH = p.rows * (p.contentHeight - PAGE_OVERLAP) + PAGE_OVERLAP;
+      expect(joinedW).toBeGreaterThanOrEqual((bigFamily.maxX - bigFamily.minX) * p.scale - 0.01);
+      expect(joinedH).toBeGreaterThanOrEqual((bigFamily.maxY - bigFamily.minY) * p.scale - 0.01);
+    }
+  });
+
+  test("reports the finished size in millimetres", () => {
+    const p = planTiles(bigFamily, "A3", "medium");
+    expect(p.posterMm[0]).toBe(Math.round(((25000 * 8) / NAME_UNITS) * (25.4 / 72)));
   });
 
   test("A sizes are the real ISO ones", () => {
+    expect(PAPERS.A4.mm).toEqual([210, 297]);
     expect(PAPERS.A0.mm).toEqual([841, 1189]);
     expect(PAPERS.A3.long / PAPERS.A3.short).toBeCloseTo(Math.SQRT2, 2);
   });
 });
 
-describe("posterCards", () => {
-  test("each row moves down by one more step, stays level, and takes the sheet's card height", () => {
-    const pos = new Map([["a", { x: 0, y: 0 }], ["b", { x: 10, y: 0 }], ["c", { x: 0, y: 248 }]]);
-    const out = posterCards(pos, { rowShift: 100, cardHeight: 200 });
-    expect(out.get("a")).toEqual({ x: 0, y: 0, width: NODE_WIDTH, height: 200 });
-    expect(out.get("b")!.y).toBe(0);
-    expect(out.get("c")!.y).toBe(348);
+describe("tileView", () => {
+  const plan = planTiles(bigFamily, "A3", "medium");
+
+  test("the first sheet starts the poster just inside its margin", () => {
+    const v = tileView(plan, 0, 0);
+    expect(v.left + bigFamily.minX * v.scale).toBeCloseTo(PAGE_MARGIN + plan.offsetX);
+    expect(v.top + bigFamily.minY * v.scale).toBeCloseTo(PAGE_MARGIN + plan.offsetY);
+  });
+
+  test("neighbouring sheets repeat exactly the overlap strip", () => {
+    const a = tileView(plan, 0, 0).visible!;
+    const b = tileView(plan, 1, 0).visible!;
+    expect((a.maxX - b.minX) * plan.scale).toBeCloseTo(PAGE_OVERLAP);
+  });
+
+  test("together the sheets cover the whole poster", () => {
+    const first = tileView(plan, 0, 0).visible!;
+    const last = tileView(plan, plan.columns - 1, plan.rows - 1).visible!;
+    expect(first.minX).toBeLessThanOrEqual(bigFamily.minX + 0.01);
+    expect(first.minY).toBeLessThanOrEqual(bigFamily.minY + 0.01);
+    expect(last.maxX).toBeGreaterThanOrEqual(bigFamily.maxX - 0.01);
+    expect(last.maxY).toBeGreaterThanOrEqual(bigFamily.maxY - 0.01);
+  });
+
+  test("only draws what lands on the sheet", () => {
+    const v = tileView(plan, 0, 0);
+    expect(isVisible(v, { minX: 0, minY: 0, maxX: 10, maxY: 10 })).toBe(true);
+    expect(isVisible(v, { minX: 24000, minY: 0, maxX: 24100, maxY: 10 })).toBe(false);
   });
 });
 
-describe("spare height", () => {
-  const wide: Bounds = { minX: 0, minY: 0, maxX: 8000, maxY: 1200 };
-
-  test("a wide family gets bigger cards, so names print bigger than the width alone allows", () => {
-    const f = fitPoster(wide, "A2", 4);
-    expect(f.cardHeight).toBeGreaterThan(NODE_HEIGHT);
-    expect(f.cardZoom).toBeGreaterThan(1);
-    expect(nameSizePt(f)).toBeGreaterThan(21 * f.scale);
-  });
-
-  test("a family that already fills the height keeps standard cards", () => {
-    const f = fitPoster({ minX: 0, minY: 0, maxX: 500, maxY: 9000 }, "A3", 8);
-    expect(f.cardHeight).toBe(NODE_HEIGHT);
-    expect(f.rowShift).toBe(0);
-  });
-
-  test("the extra height is exactly accounted for", () => {
-    const f = fitPoster(wide, "A1", 4);
-    expect(f.treeHeight).toBeCloseTo(1200 + (f.cardHeight - NODE_HEIGHT) * 4 + (f.rowShift - (f.cardHeight - NODE_HEIGHT)) * 3, 5);
-  });
-});
-
-describe("rowCount", () => {
-  test("counts generations, not cards", () => {
-    expect(rowCount([node("a", 0, 0), node("b", 200, 0), node("c", 0, 248)])).toBe(2);
-  });
-});
-
-describe("readability", () => {
-  test("names are graded by their printed size", () => {
-    expect(nameSizePt({ scale: 0.5, cardZoom: 1 })).toBeCloseTo(10.5);
-    expect(legibility({ scale: 0.5, cardZoom: 1 })).toBe("clear");
-    expect(legibility({ scale: 0.3, cardZoom: 1 })).toBe("close");
-    expect(legibility({ scale: 0.3, cardZoom: 1.5 })).toBe("clear");
-    expect(legibility({ scale: 0.1, cardZoom: 1 })).toBe("tiny");
-  });
-
-  test("recommends the smallest sheet that reads well", () => {
-    expect(recommendedPaper({ minX: 0, minY: 0, maxX: 2000, maxY: 800 }, 4)).toBe("A3");
-    expect(recommendedPaper({ minX: 0, minY: 0, maxX: 7000, maxY: 1200 }, 4)).toBe("A1");
-  });
-
-  test("falls back to the biggest sheet when even that is small", () => {
-    expect(recommendedPaper({ minX: 0, minY: 0, maxX: 100000, maxY: 1200 }, 4)).toBe("A0");
+describe("mapView", () => {
+  test("fits the whole poster inside the box, centred", () => {
+    const box = { x: 30, y: 100, width: 1000, height: 400 };
+    const v = mapView(bigFamily, box);
+    const left = v.left + bigFamily.minX * v.scale;
+    const right = v.left + bigFamily.maxX * v.scale;
+    expect(left).toBeGreaterThanOrEqual(box.x - 0.01);
+    expect(right).toBeLessThanOrEqual(box.x + box.width + 0.01);
+    expect(left - box.x).toBeCloseTo(box.x + box.width - right);
+    expect(isVisible(v, { minX: 1e6, minY: 1e6, maxX: 1e6 + 1, maxY: 1e6 + 1 })).toBe(true);
   });
 });
