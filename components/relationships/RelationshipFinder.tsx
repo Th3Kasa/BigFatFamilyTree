@@ -7,6 +7,7 @@ import { ArrowUpDown, Copy, ExternalLink, GitFork, Layers, Network, Route, UserP
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { FINE_POINTER_QUERY, useMediaQuery } from "@/lib/client/use-media-query";
 import { makeKinContext, personName, relate, stepsText, type Lang, type RelationshipView, type Segments } from "@/lib/kinship/view";
 import type { GraphEdge, GraphNode, PersonInput, RelationshipInput } from "@/lib/graph/transform";
 import { PersonCombobox } from "./PersonCombobox";
@@ -93,6 +94,8 @@ export function RelationshipFinder({ people, relationships, nodes, edges, lang, 
   const [a, setA] = useState<string | null>(initialA);
   const [b, setB] = useState<string | null>(initialB);
   const [tab, setTab] = useState<"tree" | "steps">("tree");
+  // No mouse or trackpad: panning the embedded map would trap the page's scrolling.
+  const touch = !useMediaQuery(FINE_POINTER_QUERY, true);
 
   const pickable = useMemo(() => people.filter((p) => !p.is_placeholder), [people]);
   const ctx = useMemo(() => makeKinContext(people, relationships), [people, relationships]);
@@ -370,7 +373,9 @@ export function RelationshipFinder({ people, relationships, nodes, edges, lang, 
           <TabsContent value="tree" className="relative mt-0 min-h-0 flex-1">
             <div className="h-[60svh] min-h-[360px] md:absolute md:inset-0 md:h-auto md:min-h-0">
               {view ? (
-                <div className="canvas-stage relative h-full overflow-hidden">
+                // On a touch screen the map is a still preview (swipes scroll the page) with a
+                // "View full screen" button; `.tree-stage` is what full screen spreads over the viewport.
+                <div className={cn("canvas-stage relative h-full overflow-hidden", touch && "tree-stage")}>
                   <CanvasView
                     initialNodes={nodes}
                     initialEdges={edges}
@@ -379,6 +384,8 @@ export function RelationshipFinder({ people, relationships, nodes, edges, lang, 
                     readOnly
                     guest={false}
                     highlight={view.highlight}
+                    allowFullScreen={touch}
+                    touchPreview={touch}
                   />
                 </div>
               ) : (

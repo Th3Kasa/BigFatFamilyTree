@@ -42,7 +42,7 @@ export function TagPicker({
                 type="button"
                 onClick={() => onChange(value.filter((v) => v !== pid))}
                 aria-label={t(`Remove ${byId.get(pid)?.name ?? ""}`, `إزالة ${byId.get(pid)?.name ?? ""}`)}
-                className="flex h-7 w-7 items-center justify-center rounded-full hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                className="relative flex h-7 w-7 items-center justify-center rounded-full after:absolute after:-inset-2 after:content-[''] hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden />
               </button>

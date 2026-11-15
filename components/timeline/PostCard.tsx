@@ -175,7 +175,7 @@ export function PostCard({
                     disabled={pending}
                     onClick={() => run(() => removeTag(post.id, pid), t("Tag removed", "تمت إزالة الوسم"))}
                     aria-label={t(`Remove the tag for ${p.name}`, `إزالة وسم ${p.name}`)}
-                    className="-ms-1.5 me-0.5 flex h-7 w-7 items-center justify-center rounded-full hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                    className="relative -ms-1.5 me-0.5 flex h-7 w-7 items-center justify-center rounded-full after:absolute after:-inset-2 after:content-[''] hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden />
                   </button>
@@ -253,7 +253,7 @@ export function PostCard({
       )}
 
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent dir={lang === "ar" ? "rtl" : "ltr"} className="max-w-md rounded-[20px]">
+        <DialogContent sheetOnPhone dir={lang === "ar" ? "rtl" : "ltr"} className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{t("Delete this post?", "حذف هذا المنشور؟")}</DialogTitle>
             <DialogDescription>
@@ -261,7 +261,7 @@ export function PostCard({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">
-            <button type="button" onClick={() => setConfirmDelete(false)} className="inline-flex min-h-11 items-center rounded-full border border-[var(--border-strong)] px-4 text-sm font-semibold">
+            <button type="button" onClick={() => setConfirmDelete(false)} className="inline-flex min-h-11 items-center justify-center rounded-full border border-[var(--border-strong)] px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
               {t("Keep it", "إبقاء")}
             </button>
             <button
@@ -271,7 +271,7 @@ export function PostCard({
                 setConfirmDelete(false);
                 run(() => deletePost(post.id), t("Post deleted", "تم حذف المنشور"));
               }}
-              className="inline-flex min-h-11 items-center rounded-full bg-[var(--destructive)] px-4 text-sm font-bold text-white hover:opacity-90"
+              className="inline-flex min-h-11 items-center justify-center rounded-full bg-[var(--destructive)] px-4 text-sm font-bold text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2"
             >
               {t("Delete post", "حذف المنشور")}
             </button>
@@ -378,7 +378,7 @@ function EditForm({ post, lang, onDone }: { post: TimelinePost; lang: "ar" | "en
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={onDone} className="inline-flex min-h-11 items-center rounded-full border border-[var(--border-strong)] px-4 text-sm font-semibold">
+        <button type="button" onClick={onDone} className="inline-flex min-h-11 items-center justify-center rounded-full border border-[var(--border-strong)] px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
           {t("Cancel", "إلغاء")}
         </button>
         <button type="submit" disabled={pending} className="inline-flex min-h-11 items-center rounded-full bg-[var(--primary)] px-5 text-sm font-semibold text-[var(--primary-foreground)] disabled:opacity-60">

@@ -69,7 +69,7 @@ export default function UpdatePasswordPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
+    <div className="min-h-dvh flex items-center justify-center p-4 bg-[var(--background)]">
       <Card className="w-full max-w-sm">
         <CardHeader className="text-center pb-2">
           <CardTitle className="text-xl">Set new password</CardTitle>
@@ -103,7 +103,7 @@ export default function UpdatePasswordPage() {
                   required
                   minLength={8}
                   autoComplete="new-password"
-                  className="w-full border border-[var(--border)] rounded-lg px-3 py-2 text-sm bg-[var(--card)] text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/40"
+                  className="w-full border border-[var(--border)] rounded-lg px-3 py-2 min-h-11 text-base md:text-sm bg-[var(--card)] text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/40"
                 />
               </div>
               <div className="space-y-1.5">
@@ -117,13 +117,13 @@ export default function UpdatePasswordPage() {
                   onChange={(e) => setConfirm(e.target.value)}
                   required
                   autoComplete="new-password"
-                  className="w-full border border-[var(--border)] rounded-lg px-3 py-2 text-sm bg-[var(--card)] text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/40"
+                  className="w-full border border-[var(--border)] rounded-lg px-3 py-2 min-h-11 text-base md:text-sm bg-[var(--card)] text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/40"
                 />
               </div>
               <Button type="submit" className="w-full" disabled={isPending}>
                 {isPending ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                    <Loader2 className="h-4 w-4 animate-spin me-2" />
                     Saving…
                   </>
                 ) : (

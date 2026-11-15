@@ -451,7 +451,7 @@ export function WelcomeFlow({
             const name = getDisplayName(p, lang);
             const busy = busyId === p.id;
             return (
-              <li key={p.id} className={cn(cardClass, "flex items-center gap-3 rounded-[18px] p-3")}>
+              <li key={p.id} className={cn(cardClass, "flex flex-wrap items-center gap-3 rounded-[18px] p-3 sm:flex-nowrap")}>
                 <Initials name={name} size={48} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] font-bold">{name}</span>
@@ -475,7 +475,7 @@ export function WelcomeFlow({
                   disabled={p.claimed || busyId !== null}
                   aria-label={t(`This is me: ${name}`, `هذا أنا: ${name}`)}
                   onClick={() => send(p.id, p)}
-                  className={i === 0 && !p.claimed ? pill.primary : pill.outline}
+                  className={cn(i === 0 && !p.claimed ? pill.primary : pill.outline, "w-full sm:w-auto")}
                 >
                   {busy ? <Spinner /> : null}
                   {t("This is me", "هذا أنا")}

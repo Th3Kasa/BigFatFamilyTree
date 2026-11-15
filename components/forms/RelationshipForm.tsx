@@ -20,7 +20,7 @@ type Props = {
 };
 
 const selectClass =
-  "h-11 w-full rounded-full border border-transparent bg-[var(--input)] px-4 text-[15px] text-[var(--foreground)] outline-none transition-colors hover:border-[var(--border-strong)] focus-visible:border-[var(--primary)] focus-visible:bg-[var(--card)] focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
+  "h-11 w-full rounded-full border border-transparent bg-[var(--input)] px-4 text-base md:text-[15px] text-[var(--foreground)] outline-none transition-colors hover:border-[var(--border-strong)] focus-visible:border-[var(--primary)] focus-visible:bg-[var(--card)] focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
 
 function SubmitButton({ lang }: { lang: "ar" | "en" }) {
   const { pending } = useFormStatus();

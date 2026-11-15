@@ -47,6 +47,12 @@ type Props = {
   meId?: string | null;
   /** Offer the full-screen button (and full screen when a phone is turned sideways). The main tree page only. */
   allowFullScreen?: boolean;
+  /**
+   * A still preview until full screen (needs `allowFullScreen`): the canvas doesn't pan or zoom, so a
+   * finger swiping over it scrolls the page, and a "View full screen" button opens it full size.
+   * For a tree embedded in a scrolling page on a touch screen (the relationship finder).
+   */
+  touchPreview?: boolean;
 };
 
 type View = "tree" | "family";
@@ -206,7 +212,7 @@ function parseCollapsed(raw: string | null): Set<number> {
   }
 }
 
-function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, guest, highlight, focusId, meId: meIdProp, allowFullScreen = false }: Props) {
+function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, guest, highlight, focusId, meId: meIdProp, allowFullScreen = false, touchPreview = false }: Props) {
   const isGuest = guest ?? readOnly;
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -222,6 +228,7 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
   const finePointer = useMediaQuery(FINE_POINTER_QUERY, false);
   const moveCards = canMoveCards({ canEdit, desktop, finePointer });
   const fullScreen = useImmersive(allowFullScreen);
+  const preview = touchPreview && allowFullScreen && !fullScreen.on;
   const { fitView, zoomIn, zoomOut, setCenter, getZoom, getViewport, setViewport } = useReactFlow();
   const nodesReady = useNodesInitialized();
 
@@ -691,7 +698,7 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
 
   return (
     <div className="relative h-full w-full">
-      <div className={cn("h-full w-full", view === "family" && "invisible")} aria-hidden={view === "family" || undefined}>
+      <div className={cn("h-full w-full", view === "family" && "invisible")} aria-hidden={view === "family" || undefined} inert={preview || undefined}>
         <FamilyGraph
           nodes={shown.nodes}
           edges={shown.edges}
@@ -762,8 +769,22 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
         moved={moved}
         busy={tidying}
         besidePanel={!!hub && desktop}
-        fullScreen={allowFullScreen ? fullScreen : undefined}
+        fullScreen={allowFullScreen && !preview ? fullScreen : undefined}
       />
+
+      {preview && (
+        // Covers the canvas so touches scroll the page instead of panning the tree.
+        <div data-testid="canvas-touch-preview" className="absolute inset-0 z-40 flex items-end justify-center p-4">
+          <button
+            type="button"
+            onClick={fullScreen.enter}
+            className="inline-flex min-h-12 items-center gap-2 rounded-full bg-[var(--primary)] px-5 text-base font-semibold text-[var(--primary-foreground)] shadow-[var(--shadow-floating)] transition-colors hover:bg-[var(--primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2"
+          >
+            <Maximize className="h-4 w-4" aria-hidden />
+            {t("View full screen", "عرض بملء الشاشة")}
+          </button>
+        </div>
+      )}
 
       {!readOnly && (
         <FamilyHub

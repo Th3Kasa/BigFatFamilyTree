@@ -25,6 +25,8 @@ type Props = {
   meId?: string | null;
   /** Offer full screen (and turn it on when a phone is turned sideways). The main tree page only. */
   allowFullScreen?: boolean;
+  /** Still preview on touch screens until full screen (see CanvasController). */
+  touchPreview?: boolean;
 };
 
 export function CanvasView(props: Props) {
@@ -42,6 +44,7 @@ export function CanvasView(props: Props) {
         focusId={props.focusId}
         meId={props.meId}
         allowFullScreen={props.allowFullScreen}
+        touchPreview={props.touchPreview}
       />
     </div>
   );
