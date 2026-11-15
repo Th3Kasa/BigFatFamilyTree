@@ -12,6 +12,9 @@ import {
 } from "@/lib/actions/members";
 import { formatPersonSubline } from "@/lib/members/match";
 import { hasFullName } from "@/lib/members/claim-query";
+import { WELCOME_POLL_MS } from "@/lib/members/status-poll";
+import { fetchMyStatus } from "@/lib/client/me-status";
+import { useVisiblePoll } from "@/lib/client/use-visible-poll";
 import type { JourneyScreen } from "@/lib/members/journey";
 import type { ClaimCandidate, CurrentPerson, MySuggestion, PersonSummary } from "@/lib/members/types";
 import { cn, getDisplayName } from "@/lib/utils";
@@ -160,12 +163,32 @@ export function WelcomeFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, step, retryTick]);
 
-  // While waiting, quietly check whether an admin has answered.
-  useEffect(() => {
-    if (step !== "sent") return;
-    const id = setInterval(() => router.refresh(), 45_000);
-    return () => clearInterval(id);
-  }, [step, router]);
+  // Until they're in, quietly check whether an admin has answered (only while
+  // the tab is open and visible). A changed answer re-renders the page with a
+  // new key (app/welcome/page.tsx), which moves them on by itself.
+  const [refreshing, startRefresh] = useTransition();
+  const checking = useRef(false);
+  const lastStatus = useRef({ approved, linked: linked !== null });
+  async function checkForAnswer() {
+    // Never in the middle of a search, a send, a cancel or the last refresh.
+    if (checking.current || refreshing || cancelling || searching || busyId !== null) return;
+    checking.current = true;
+    try {
+      if (step === "find") {
+        // Refreshing /welcome re-runs the name search (which has a daily limit for
+        // waiting accounts), so on this screen ask the cheap status route first
+        // and refresh once per change, not on every tick.
+        const status = await fetchMyStatus();
+        const seen = lastStatus.current;
+        if (!status || (status.approved === seen.approved && status.linked === seen.linked)) return;
+        lastStatus.current = status;
+      }
+      startRefresh(() => router.refresh());
+    } finally {
+      checking.current = false;
+    }
+  }
+  useVisiblePoll(() => void checkForAnswer(), WELCOME_POLL_MS, step !== "linked");
 
   async function send(personId: string | null, person: PersonSummary | null) {
     setBusyId(personId ?? "none");

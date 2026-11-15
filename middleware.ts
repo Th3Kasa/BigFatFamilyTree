@@ -13,7 +13,9 @@ import {
   verifyApproval,
 } from "@/lib/auth/gate";
 
-const PUBLIC_PREFIXES = ["/login", "/update-password", "/auth/callback", "/api/auth", "/_next", "/favicon.ico", "/privacy"];
+// /api/me/status checks the session itself and answers signed-out callers with
+// a 401 (a JSON poller can't follow a redirect to the login page).
+const PUBLIC_PREFIXES = ["/login", "/update-password", "/auth/callback", "/api/auth", "/api/me/status", "/_next", "/favicon.ico", "/privacy"];
 
 // File extensions that should bypass auth (static assets under /public).
 // Includes images, fonts, icons, and OG/manifest files.

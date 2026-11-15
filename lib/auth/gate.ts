@@ -5,8 +5,11 @@
 // The cookie is a convenience for routing only. Data stays protected by RLS
 // (public.is_approved()), so a stale cookie can never expose anything.
 
-/** Routes an unapproved, signed-in user may still open. */
-const UNAPPROVED_ALLOWED_PREFIXES = ["/welcome", "/login", "/update-password", "/auth", "/api/auth", "/_next", "/privacy"];
+/**
+ * Routes an unapproved, signed-in user may still open. /api/me/status tells a
+ * waiting account (only) whether it has been let in, for /welcome's polling.
+ */
+const UNAPPROVED_ALLOWED_PREFIXES = ["/welcome", "/login", "/update-password", "/auth", "/api/auth", "/api/me/status", "/_next", "/privacy"];
 
 const STATIC_FILE_EXT =
   /\.(png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|eot|css|js|map|webmanifest|txt|xml)$/i;

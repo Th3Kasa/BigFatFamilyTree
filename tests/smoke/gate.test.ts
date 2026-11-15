@@ -16,13 +16,15 @@ describe("requiresApproval", () => {
     "%s needs approval",
     (p) => expect(requiresApproval(p)).toBe(true),
   );
-  it.each(["/welcome", "/login", "/update-password", "/auth/callback", "/auth/signout", "/api/auth/set-session", "/_next/data/x.json"])(
+  it.each(["/welcome", "/login", "/update-password", "/auth/callback", "/auth/signout", "/api/auth/set-session", "/api/me/status", "/_next/data/x.json"])(
     "%s is open to unapproved users",
     (p) => expect(requiresApproval(p)).toBe(false),
   );
   it("does not treat look-alike prefixes as exempt", () => {
     expect(requiresApproval("/welcomex")).toBe(true);
     expect(requiresApproval("/authors")).toBe(true);
+    expect(requiresApproval("/api/me/statusx")).toBe(true);
+    expect(requiresApproval("/api/me")).toBe(true);
   });
   it("never asks about static files", () => {
     expect(requiresApproval("/logo.png")).toBe(false);
@@ -72,6 +74,11 @@ describe("middleware matcher semantics", () => {
   it("still protects app routes for signed-out visitors", () => {
     expect(isPublicPath("/people")).toBe(false);
     expect(isPublicPath("/welcome")).toBe(false);
+  });
+  it("lets the status route answer signed-out callers itself (401, not a redirect)", () => {
+    expect(isPublicPath("/api/me/status")).toBe(true);
+    expect(isPublicPath("/api/me")).toBe(false);
+    expect(isPublicPath("/api/me/other")).toBe(false);
   });
 });
 
