@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useRouter, useSearchParams } from "next/navigation";
 import { ReactFlowProvider, useEdgesState, useNodesInitialized, useNodesState, useReactFlow, type Edge, type Node, type NodeChange, type NodeMouseHandler, type OnMoveStart, type OnNodeDrag } from "@xyflow/react";
 import { toast } from "sonner";
-import { LayoutGrid, LocateFixed, Maximize2, Minus, Plus, Route } from "lucide-react";
+import { LayoutGrid, LocateFixed, Maximize, Maximize2, Minimize, Minus, Plus, Route } from "lucide-react";
 import { FamilyGraph } from "./FamilyGraph";
 import { CanvasOverlay } from "./CanvasOverlay";
 import { GenerationRail } from "./GenerationRail";
@@ -13,11 +13,14 @@ import { FamilyView } from "@/components/family/FamilyView";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { saveCardOffset, autoLayoutAll } from "@/lib/actions/canvas";
 import { clusterMates, manualOffset, nudgeFor } from "@/lib/graph/layout";
-import { collapseGenerations, generationRows } from "@/lib/graph/generations";
+import { collapseGenerations, generationOf, generationRows } from "@/lib/graph/generations";
+import { canMoveCards } from "@/lib/graph/card-moves";
 import { buildFamilyModel } from "@/lib/graph/units";
 import { cn, getDisplayName } from "@/lib/utils";
 import { shell } from "@/lib/client/shell-store";
-import { useMediaQuery, DESKTOP_QUERY } from "@/lib/client/use-media-query";
+import { createLocalSetting } from "@/lib/client/local-setting";
+import { useImmersive } from "@/lib/client/use-immersive";
+import { useMediaQuery, DESKTOP_QUERY, FINE_POINTER_QUERY } from "@/lib/client/use-media-query";
 import { useCurrentPerson } from "@/components/providers/current-person-provider";
 import { useRole } from "@/components/providers/role-provider";
 import { applyEdgeHighlight, buildHighlightIndex, nodeHighlight, type PathHighlight } from "@/lib/graph/highlight";
@@ -42,6 +45,8 @@ type Props = {
   focusId?: string | null;
   /** The signed-in member's own person (defaults to the linked person from the layout). */
   meId?: string | null;
+  /** Offer the full-screen button (and full screen when a phone is turned sideways). The main tree page only. */
+  allowFullScreen?: boolean;
 };
 
 type View = "tree" | "family";
@@ -51,9 +56,12 @@ const PANEL_W = 392;
 const FOCUS_ZOOM = 0.9;
 
 const pillButton =
-  "flex h-11 min-w-10 items-center justify-center gap-1.5 px-2.5 text-sm font-semibold sm:min-w-11 sm:px-3 text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)] disabled:pointer-events-none disabled:opacity-40";
+  "flex h-11 min-w-11 items-center justify-center gap-1.5 px-2.5 text-sm font-semibold sm:px-3 text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)] disabled:pointer-events-none disabled:opacity-40";
 
-/** Zoom −/+ and Fit, plus "Center on me" / "Focus on the path" when they apply. */
+/**
+ * Zoom −/+ and Fit, plus "Center on me" / "Focus on the path" when they apply.
+ * On touch screens −/+ are hidden (pinching zooms), which keeps the bottom row clear.
+ */
 function ViewControls({ lang, onZoomOut, onZoomIn, onFit, onFocusPath, onCenterMe, besidePanel }: {
   lang: "ar" | "en";
   onZoomOut: () => void;
@@ -83,10 +91,10 @@ function ViewControls({ lang, onZoomOut, onZoomIn, onFit, onFocusPath, onCenterM
           <Route className="h-4 w-4" aria-hidden />
         </button>
       )}
-      <button type="button" onClick={onZoomOut} aria-label={t("Zoom out", "تصغير")} title={t("Zoom out", "تصغير")} className={pillButton}>
+      <button type="button" onClick={onZoomOut} aria-label={t("Zoom out", "تصغير")} title={t("Zoom out", "تصغير")} className={cn(pillButton, "hidden fine-pointer:flex")}>
         <Minus className="h-4 w-4" aria-hidden />
       </button>
-      <button type="button" onClick={onZoomIn} aria-label={t("Zoom in", "تكبير")} title={t("Zoom in", "تكبير")} className={pillButton}>
+      <button type="button" onClick={onZoomIn} aria-label={t("Zoom in", "تكبير")} title={t("Zoom in", "تكبير")} className={cn(pillButton, "hidden fine-pointer:flex")}>
         <Plus className="h-4 w-4" aria-hidden />
       </button>
       <button type="button" onClick={onFit} aria-label={t("Fit the whole tree", "عرض الشجرة كاملة")} title={t("Fit the whole tree", "عرض الشجرة كاملة")} className={cn(pillButton, "pe-4")}>
@@ -97,8 +105,15 @@ function ViewControls({ lang, onZoomOut, onZoomIn, onFit, onFocusPath, onCenterM
   );
 }
 
-/** Editor tools: pointer vs. hand mode, and (admins) a labelled "Tidy up". */
-function EditTools({ lang, onTidy, canTidy, moved, busy, besidePanel }: {
+const roundTool =
+  "relative inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--card)] px-3 sm:px-4 text-sm font-semibold text-[var(--foreground)] shadow-[var(--shadow-floating)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-50";
+
+/**
+ * Top-end tools: (admins at a computer) a labelled "Tidy up", and the
+ * full-screen switch. In full screen the switch always reads "Exit full
+ * screen", in both views, so nobody is left without a way back.
+ */
+function TopTools({ lang, onTidy, canTidy, moved, busy, besidePanel, fullScreen }: {
   lang: "ar" | "en";
   onTidy: () => void;
   canTidy: boolean;
@@ -106,16 +121,18 @@ function EditTools({ lang, onTidy, canTidy, moved, busy, besidePanel }: {
   moved: number;
   busy: boolean;
   besidePanel?: boolean;
+  fullScreen?: { on: boolean; enter: () => void; exit: () => void };
 }) {
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
+  if (!canTidy && !fullScreen) return null;
   return (
-    <div className={cn("absolute end-3 top-3 z-20 flex items-start gap-2 md:end-4 md:top-4", besidePanel && "md:end-[404px]")}>
+    <div className={cn("absolute end-3 top-3 z-30 flex items-start gap-2 md:end-4 md:top-4", besidePanel && "md:end-[404px]")}>
       {canTidy && (
         <button
           type="button"
           onClick={onTidy}
           disabled={busy}
-          className="relative inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--card)] px-3 sm:px-4 text-sm font-semibold text-[var(--foreground)] shadow-[var(--shadow-floating)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-50"
+          className={roundTool}
         >
           <LayoutGrid className="h-4 w-4" aria-hidden />
           <span className="sr-only sm:not-sr-only">{busy ? t("Tidying…", "جارٍ الترتيب…") : t("Tidy up", "ترتيب الشجرة")}</span>
@@ -124,6 +141,29 @@ function EditTools({ lang, onTidy, canTidy, moved, busy, besidePanel }: {
               <span className="sr-only">{t(", cards moved by hand: ", "، بطاقات نُقلت يدويًا: ")}</span>
               {moved}
             </span>
+          )}
+        </button>
+      )}
+      {fullScreen && (
+        // One button that changes its label, so keyboard focus stays on it.
+        <button
+          type="button"
+          onClick={fullScreen.on ? fullScreen.exit : fullScreen.enter}
+          aria-label={fullScreen.on ? t("Exit full screen", "إنهاء ملء الشاشة") : t("Full screen", "ملء الشاشة")}
+          title={fullScreen.on ? undefined : t("Full screen", "ملء الشاشة")}
+          className={roundTool}
+        >
+          {fullScreen.on ? (
+            <>
+              <Minimize className="h-4 w-4" aria-hidden />
+              <span className="sm:hidden">{t("Exit", "خروج")}</span>
+              <span className="hidden sm:inline">{t("Exit full screen", "إنهاء ملء الشاشة")}</span>
+            </>
+          ) : (
+            <>
+              <Maximize className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">{t("Full screen", "ملء الشاشة")}</span>
+            </>
           )}
         </button>
       )}
@@ -136,11 +176,11 @@ function ViewToggle({ lang, view, onChange }: { lang: "ar" | "en"; view: View; o
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
   const btn = (on: boolean) =>
     cn(
-      "inline-flex h-9 items-center rounded-full px-3.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
+      "inline-flex h-11 items-center rounded-full px-3.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
       on ? "bg-[var(--foreground)] text-white" : "text-[var(--foreground)] hover:bg-[var(--muted)]",
     );
   return (
-    <div role="group" aria-label={t("How to show the family", "طريقة عرض العائلة")} className="absolute start-3 top-3 z-30 flex gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--card)] p-1 shadow-[var(--shadow-floating)] md:start-4 md:top-4">
+    <div role="group" aria-label={t("How to show the family", "طريقة عرض العائلة")} className="absolute start-3 top-3 z-30 flex gap-0.5 rounded-full border border-[var(--border-strong)] bg-[var(--card)] p-0.5 shadow-[var(--shadow-floating)] md:start-4 md:top-4">
       <button type="button" aria-pressed={view === "family"} onClick={() => onChange("family")} className={btn(view === "family")}>
         {t("Family view", "عرض العائلة")}
       </button>
@@ -151,34 +191,13 @@ function ViewToggle({ lang, view, onChange }: { lang: "ar" | "en"; view: View; o
   );
 }
 
-const COLLAPSED_KEY = "bft.tree.minimisedGenerations";
-const collapsedListeners = new Set<() => void>();
-const subscribeCollapsed = (fn: () => void) => {
-  collapsedListeners.add(fn);
-  return () => collapsedListeners.delete(fn);
-};
-function readCollapsedRaw(): string {
-  try {
-    return localStorage.getItem(COLLAPSED_KEY) ?? "[]";
-  } catch {
-    return "[]";
-  }
-}
-let collapsedFallback = "[]";
+const collapsedSetting = createLocalSetting("bft.tree.minimisedGenerations");
 function writeCollapsed(value: number[]) {
-  collapsedFallback = JSON.stringify(value);
-  try {
-    localStorage.setItem(COLLAPSED_KEY, collapsedFallback);
-  } catch {
-    // Storage blocked: the choice lasts until the page is reloaded.
-  }
-  collapsedListeners.forEach((fn) => fn());
+  collapsedSetting.write(JSON.stringify(value));
 }
-const collapsedSnapshot = () => {
-  const raw = readCollapsedRaw();
-  return raw === "[]" ? collapsedFallback : raw;
-};
-function parseCollapsed(raw: string): Set<number> {
+const noStoredValue = () => null;
+function parseCollapsed(raw: string | null): Set<number> {
+  if (!raw) return new Set();
   try {
     const list = JSON.parse(raw);
     return new Set(Array.isArray(list) ? list.filter((n): n is number => Number.isInteger(n)) : []);
@@ -187,7 +206,7 @@ function parseCollapsed(raw: string): Set<number> {
   }
 }
 
-function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, guest, highlight, focusId, meId: meIdProp }: Props) {
+function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, guest, highlight, focusId, meId: meIdProp, allowFullScreen = false }: Props) {
   const isGuest = guest ?? readOnly;
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -199,6 +218,10 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
   const me = useCurrentPerson();
   const meId = meIdProp ?? me?.id ?? null;
   const desktop = useMediaQuery(DESKTOP_QUERY, true);
+  // Off until the browser confirms a mouse or trackpad, so the server never renders draggable cards.
+  const finePointer = useMediaQuery(FINE_POINTER_QUERY, false);
+  const moveCards = canMoveCards({ canEdit, desktop, finePointer });
+  const fullScreen = useImmersive(allowFullScreen);
   const { fitView, zoomIn, zoomOut, setCenter, getZoom, getViewport, setViewport } = useReactFlow();
   const nodesReady = useNodesInitialized();
 
@@ -272,7 +295,7 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
   }, [view, familyId, canToggle]);
 
   // ── Minimised generations (remembered on this device) ─────────────────────
-  const collapsedRaw = useSyncExternalStore(subscribeCollapsed, collapsedSnapshot, () => "[]");
+  const collapsedRaw = useSyncExternalStore(collapsedSetting.subscribe, collapsedSetting.snapshot, noStoredValue);
   const collapsed = useMemo(() => parseCollapsed(collapsedRaw), [collapsedRaw]);
   const toggleGeneration = useCallback(
     (index: number) => {
@@ -344,14 +367,22 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
     [shownNodes, getZoom, setCenter, desktop, lang],
   );
 
-  const select = useCallback(
+  /** Highlight a card as selected, without opening anything. */
+  const mark = useCallback(
     (id: string | null) => {
       setSelectedId(id);
       selectedRef.current = id;
       setNodes((ns) => ns.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id })));
+    },
+    [setNodes],
+  );
+
+  const select = useCallback(
+    (id: string | null) => {
+      mark(id);
       setHub(id && !readOnly ? { personId: id, slot: null, nonce: Date.now() } : null);
     },
-    [readOnly, setNodes],
+    [readOnly, mark],
   );
 
   const focusOn = useCallback(
@@ -367,6 +398,38 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
     },
     [peopleById, view, visitFamily, centreOn, readOnly, select],
   );
+
+  // "Also in the … branch": go straight to the other card and highlight it, with
+  // no family panel (on phones that is a sheet covering the map). A minimised
+  // generation is restored first, since a hidden card can't be centred.
+  const pendingJump = useRef<string | null>(null);
+  const jumpTo = useCallback(
+    (id: string) => {
+      if (!peopleById.has(id)) return;
+      if (view === "family") {
+        visitFamily(id);
+        return;
+      }
+      setHub(null);
+      if (!readOnly) mark(id);
+      const row = generationOf(nodes as unknown as GraphNode[], id);
+      if (row != null && collapsed.has(row)) {
+        pendingJump.current = id;
+        writeCollapsed([...collapsed].filter((r) => r !== row).sort((a, b) => a - b));
+      } else {
+        centreOn(id, false);
+      }
+    },
+    [peopleById, view, visitFamily, readOnly, mark, nodes, collapsed, centreOn],
+  );
+  useEffect(() => {
+    const id = pendingJump.current;
+    if (!id) return;
+    const n = shownNodes.find((x) => x.id === id);
+    if (!n || n.hidden) return;
+    pendingJump.current = null;
+    centreOn(id, false);
+  }, [shownNodes, centreOn]);
 
   // First frame, once cards have been measured: the explicit intent, else fit everything.
   const framed = useRef(false);
@@ -491,20 +554,20 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
         return {
           ...n,
           selectable: !isRef,
-          // Only cards in this member's close family can be moved.
-          draggable: editable && !isRef,
+          // Only cards in this member's close family can be moved, and only with a mouse or trackpad.
+          draggable: moveCards && editable && !isRef,
           data: {
             ...n.data,
             readOnly,
             highlight: highlightIndex ? nodeHighlight(highlightIndex, personId) : undefined,
             slots: showSlots ? slotsFor(n.id) : undefined,
             onSlot: showSlots ? (slot: SlotKind) => openSlot(n.id, slot) : undefined,
-            onOpenOriginal: isRef ? (id: string) => focusOn(id) : undefined,
-            onOpenBranch: !isRef && n.data.alsoIn ? (hostId: string) => focusOn(hostId) : undefined,
+            onOpenOriginal: isRef ? jumpTo : undefined,
+            onOpenBranch: !isRef && n.data.alsoIn ? jumpTo : undefined,
           },
         };
       }),
-    [nodes, readOnly, highlightIndex, canEdit, canEditPerson, selectedId, slotsFor, openSlot, focusOn],
+    [nodes, readOnly, highlightIndex, canEdit, canEditPerson, moveCards, selectedId, slotsFor, openSlot, jumpTo],
   );
 
   const shown = useMemo(
@@ -541,7 +604,7 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
   );
 
   const onNodeDragStop: OnNodeDrag = (_, node) => {
-    if (!canEdit || node.type === "personRef" || !canEditPerson(node.id)) return;
+    if (!moveCards || node.type === "personRef" || !canEditPerson(node.id)) return;
     const nudge = nudgeFor(node.id, node.position.x, merged, relationships, model);
     if (!nudge) return;
     const before = nudges.get(nudge.personId);
@@ -636,15 +699,15 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
           onEdgesChange={onEdgesChange}
           onNodeDragStop={onNodeDragStop}
           onNodeClick={onNodeClick}
-          onPaneClick={() => hub && view === "tree" && closeHub()}
+          onPaneClick={() => {
+            if (view !== "tree") return;
+            if (hub) closeHub();
+            else if (selectedId) mark(null);
+          }}
           onMoveStart={onMoveStart}
           panOnDrag
-          nodesDraggable={canEdit}
+          nodesDraggable={moveCards}
         />
-
-        {canEdit && view === "tree" && (
-          <EditTools lang={lang} onTidy={() => setTidyConfirm(true)} canTidy={isAdmin} moved={moved} busy={tidying} besidePanel={!!hub && desktop} />
-        )}
 
         <ViewControls
           besidePanel={!!hub && desktop}
@@ -691,6 +754,16 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
       )}
 
       {canToggle && <ViewToggle lang={lang} view={view} onChange={changeView} />}
+
+      <TopTools
+        lang={lang}
+        onTidy={() => setTidyConfirm(true)}
+        canTidy={canEdit && isAdmin && finePointer && view === "tree"}
+        moved={moved}
+        busy={tidying}
+        besidePanel={!!hub && desktop}
+        fullScreen={allowFullScreen ? fullScreen : undefined}
+      />
 
       {!readOnly && (
         <FamilyHub

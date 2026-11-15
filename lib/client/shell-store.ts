@@ -5,7 +5,8 @@ import { useSyncExternalStore } from "react";
  * Add menu, the people sheet) and the pages that feed it context:
  *   - the canvas reports who is selected, a profile page reports whose page it is,
  *     so the Add menu can say "Adding to Mariam";
- *   - the search asks the canvas to pan to a person (`requestFocus`).
+ *   - the search asks the canvas to pan to a person (`requestFocus`);
+ *   - the tree's full-screen mode hides the chrome (`immersive`).
  * No dependencies, no provider: module state + useSyncExternalStore.
  */
 
@@ -24,6 +25,8 @@ type ShellState = {
   canvasPerson: ContextPerson | null;
   /** The welcome tour, opened from "Replay the tour" in the user menu. */
   tourOpen: boolean;
+  /** Full-screen tree: the app chrome is hidden (`<html data-immersive>`, styled in globals.css). */
+  immersive: boolean;
 };
 
 let state: ShellState = {
@@ -32,6 +35,7 @@ let state: ShellState = {
   pagePerson: null,
   canvasPerson: null,
   tourOpen: false,
+  immersive: false,
 };
 
 const listeners = new Set<() => void>();
@@ -54,6 +58,7 @@ const serverState: ShellState = {
   pagePerson: null,
   canvasPerson: null,
   tourOpen: false,
+  immersive: false,
 };
 
 export function useShell<T>(selector: (s: ShellState) => T): T {
@@ -76,6 +81,15 @@ export const shell = {
   },
   setTourOpen(open: boolean) {
     set({ tourOpen: open });
+  },
+  /** Full-screen tree on or off; mirrored on `<html data-immersive>` so plain CSS hides the chrome. */
+  setImmersive(on: boolean) {
+    if (state.immersive === on) return;
+    if (typeof document !== "undefined") document.documentElement.toggleAttribute("data-immersive", on);
+    set({ immersive: on });
+  },
+  isImmersive(): boolean {
+    return state.immersive;
   },
   setPeopleSheetOpen(open: boolean) {
     set({ peopleSheetOpen: open });

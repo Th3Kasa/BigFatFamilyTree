@@ -47,6 +47,22 @@ export function generationRows(nodes: GraphNode[], collapsed: ReadonlySet<number
     });
 }
 
+/**
+ * The generation row a card sits on (a reference card rides on its host, so
+ * it takes the host's row), or null when the card isn't on the tree. Uses the
+ * laid-out positions, before any rows are minimised.
+ */
+export function generationOf(nodes: GraphNode[], id: string): number | null {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  let node = byId.get(id);
+  const seen = new Set<string>();
+  while (node?.parentId && !seen.has(node.id)) {
+    seen.add(node.id);
+    node = byId.get(node.parentId);
+  }
+  return node ? rowOf(node.position.y) : null;
+}
+
 /** Hide minimised generations (and every line touching them) and close the gaps. */
 export function collapseGenerations(
   nodes: GraphNode[],

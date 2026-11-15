@@ -10,7 +10,7 @@ import type { Lang } from "@/lib/lang/server";
 export function GateHeader({ lang }: { lang: Lang }) {
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
   return (
-    <header className="sticky top-0 z-40 flex h-[var(--topbar-h)] items-center gap-3 border-b border-[var(--border)] bg-[var(--card)] px-3 sm:px-5">
+    <header className="sticky top-0 z-40 flex h-[var(--topbar-h)] items-center gap-3 border-b border-[var(--border)] bg-[var(--card)] px-3 pt-[env(safe-area-inset-top,0px)] sm:px-5">
       <span className="flex items-center gap-2.5">
         <Image src="/logo-mark.png" alt="" width={36} height={36} className="h-9 w-9 rounded-full" priority />
         <span lang="en" dir="ltr" className="font-[family-name:var(--font-display)] text-[17px] font-bold tracking-tight sm:text-[19px]">

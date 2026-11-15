@@ -57,6 +57,21 @@ describe("Also in another branch, on the real card", () => {
     expect(host.querySelector(".underline")).not.toBeNull();
   });
 
+  test("tapping the dashed copy hands its person to the jump handler (and nothing else)", () => {
+    const onOpenOriginal = vi.fn();
+    const onCanvasClick = vi.fn();
+    document.body.addEventListener("click", onCanvasClick);
+    render({ person: person("hanan", "Hanan", "Mansour"), lang: "en", refOf: "hanan", onOpenOriginal });
+    const link = host.querySelector<HTMLButtonElement>('button[aria-label*="Go to their card"]')!;
+    expect(link).not.toBeNull();
+    act(() => link.click());
+    expect(onOpenOriginal).toHaveBeenCalledTimes(1);
+    expect(onOpenOriginal).toHaveBeenCalledWith("hanan");
+    // The click stops at the card, so the canvas doesn't also treat it as a card tap (which opens the family panel).
+    expect(onCanvasClick).not.toHaveBeenCalled();
+    document.body.removeEventListener("click", onCanvasClick);
+  });
+
   test("cards without another branch have no link", () => {
     render({ person: person("sami", "Sami", "Mansour"), lang: "en" });
     expect(host.textContent).not.toContain("Also in");

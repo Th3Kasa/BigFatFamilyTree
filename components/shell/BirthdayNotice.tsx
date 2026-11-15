@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Cake, ChevronUp, Minus } from "lucide-react";
@@ -8,39 +8,38 @@ import { useFamilyDirectory } from "@/lib/client/family-directory";
 import { birthdayWhen, upcomingBirthdays, type UpcomingBirthday } from "@/lib/people/birthdays";
 import { PersonAvatar } from "@/components/people/PersonAvatar";
 import { getDisplayName } from "@/lib/utils";
+import { createLocalSetting } from "@/lib/client/local-setting";
+import { DESKTOP_QUERY, useMediaQuery } from "@/lib/client/use-media-query";
 import type { DirectoryPerson } from "@/lib/client/family-directory";
 
-// Minimised for the rest of this browser tab's visit; a new visit shows the note again.
-const MIN_KEY = "bft.birthdays.minimised";
+/**
+ * Open or minimised, remembered on this device for the birthdays it was
+ * chosen for: `"1:<ids>"` minimised, `"0:<ids>"` open. When the list of
+ * birthdays changes, the note goes back to its default.
+ */
+const minimisedSetting = createLocalSetting("bft.birthdays.minimised");
+const noStoredValue = () => null;
 
-function readMinimised() {
-  try {
-    return sessionStorage.getItem(MIN_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function writeMinimised(value: boolean) {
-  try {
-    if (value) sessionStorage.setItem(MIN_KEY, "1");
-    else sessionStorage.removeItem(MIN_KEY);
-  } catch {
-    // Storage blocked: the note just opens again on the next page load.
-  }
+function storedChoice(raw: string | null, signature: string): boolean | null {
+  if (!raw) return null;
+  const at = raw.indexOf(":");
+  if (at < 0 || raw.slice(at + 1) !== signature) return null;
+  return raw.slice(0, at) === "1";
 }
 
 /**
  * Floating note announcing this week's and this month's birthdays (living
- * people only). Opens on each visit; "Minimise" shrinks it to a small cake
- * pill for the rest of the visit. Renders nothing when no birthdays are due.
+ * people only). Open by default on computers; on phones it starts as a small
+ * cake button with the count, beside the page title, so it never covers the
+ * tree. Renders nothing when no birthdays are due, and is hidden in full screen.
  */
 export function BirthdayNotice({ lang }: { lang: "ar" | "en" }) {
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
   const dir = useFamilyDirectory(true);
   const reduce = useReducedMotion();
   const [today] = useState(() => new Date());
-  const [minimised, setMinimised] = useState(readMinimised);
+  const stored = useSyncExternalStore(minimisedSetting.subscribe, minimisedSetting.snapshot, noStoredValue);
+  const desktop = useMediaQuery(DESKTOP_QUERY, true);
   const titleId = useId();
   const panelId = useId();
 
@@ -49,18 +48,21 @@ export function BirthdayNotice({ lang }: { lang: "ar" | "en" }) {
   const total = week.length + month.length;
   if (total === 0) return null;
 
-  const toggle = (next: boolean) => {
-    setMinimised(next);
-    writeMinimised(next);
-  };
+  const signature = [...week, ...month].map((b) => b.person.id).sort().join(",");
+  const minimised = storedChoice(stored, signature) ?? !desktop;
+  const toggle = (next: boolean) => minimisedSetting.write(`${next ? "1" : "0"}:${signature}`);
 
+  const count = week.length > 0 ? week.length : month.length;
   const pillLabel =
     week.length > 0
       ? t(`${week.length} birthday${week.length === 1 ? "" : "s"} this week`, `أعياد ميلاد هذا الأسبوع: ${week.length}`)
       : t(`${month.length} birthday${month.length === 1 ? "" : "s"} this month`, `أعياد ميلاد هذا الشهر: ${month.length}`);
 
   return (
-    <div className="pointer-events-none fixed end-3 top-[calc(var(--topbar-h)+0.75rem)] z-30 flex justify-end sm:end-5">
+    <div
+      data-immersive-hide
+      className="pointer-events-none fixed end-3 top-[calc(var(--topbar-h)+0.375rem)] z-30 flex justify-end sm:end-5 md:top-[calc(var(--topbar-h)+0.75rem)]"
+    >
       <AnimatePresence mode="wait" initial={false}>
         {minimised ? (
           <motion.button
@@ -68,14 +70,17 @@ export function BirthdayNotice({ lang }: { lang: "ar" | "en" }) {
             type="button"
             onClick={() => toggle(false)}
             aria-expanded={false}
+            aria-label={pillLabel}
             initial={reduce ? false : { opacity: 0, scale: 0.9 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={reduce ? undefined : { opacity: 0, scale: 0.9 }}
             transition={{ duration: reduce ? 0 : 0.18 }}
-            className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--card)] px-4 text-sm font-semibold text-[var(--foreground)] shadow-[var(--shadow-floating)] hover:bg-[#FBF7F4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+            className="pointer-events-auto inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--card)] px-3 text-sm font-semibold text-[var(--foreground)] shadow-[var(--shadow-floating)] hover:bg-[#FBF7F4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] md:gap-2 md:px-4"
           >
             <Cake aria-hidden className="h-4 w-4 text-[var(--primary)]" strokeWidth={2.25} />
-            {pillLabel}
+            {/* Phones: the cake and the count; the full wording is still read out. */}
+            <span aria-hidden className="md:hidden">{count}</span>
+            <span aria-hidden className="hidden md:inline">{pillLabel}</span>
           </motion.button>
         ) : (
           <motion.section

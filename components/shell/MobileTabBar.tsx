@@ -23,9 +23,15 @@ export function MobileTabBar({ lang, user, role }: { lang: Lang; user: User; rol
 
   return (
     <nav
+      data-immersive-hide
       aria-label={t("Main", "القائمة الرئيسية")}
-      className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-[var(--border)] bg-[var(--card)] px-2 pt-1.5 md:hidden"
-      style={{ height: "var(--tabbar-h)", paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom, 0px))" }}
+      className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-[var(--border)] bg-[var(--card)] pt-1.5 md:hidden"
+      style={{
+        height: "var(--tabbar-h)",
+        paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom, 0px))",
+        paddingLeft: "calc(0.5rem + env(safe-area-inset-left, 0px))",
+        paddingRight: "calc(0.5rem + env(safe-area-inset-right, 0px))",
+      }}
     >
       <Link
         href="/"

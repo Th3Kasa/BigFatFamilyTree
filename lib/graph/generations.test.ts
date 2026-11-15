@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { ROW_HEIGHT } from "./layout";
-import { COLLAPSED_ROW, collapseGenerations, generationRows } from "./generations";
+import { COLLAPSED_ROW, collapseGenerations, generationOf, generationRows } from "./generations";
 import type { GraphEdge, GraphNode } from "./transform";
 
 const node = (id: string, row: number, x: number, family: string | null = "Morkos", extra: Partial<GraphNode> = {}): GraphNode => ({
@@ -57,5 +57,20 @@ describe("collapseGenerations", () => {
     const basem = out.nodes.find((n) => n.id === "basem")!;
     expect(basem.position.y).toBe(2 * ROW_HEIGHT - (ROW_HEIGHT - COLLAPSED_ROW));
     expect(out.nodes.find((n) => n.id === "adly")!.position.y).toBe(0);
+  });
+});
+
+describe("generationOf", () => {
+  test("a card's row, before anything is minimised", () => {
+    expect(generationOf(nodes, "adly")).toBe(0);
+    expect(generationOf(nodes, "ramy")).toBe(2);
+  });
+
+  test("a reference card takes its host's row", () => {
+    expect(generationOf(nodes, "ezzat-ref")).toBe(1);
+  });
+
+  test("null for someone who isn't on the tree", () => {
+    expect(generationOf(nodes, "nobody")).toBeNull();
   });
 });

@@ -64,12 +64,16 @@ function treeSummary(people: PersonInput[], stories: number | null, lang: Lang) 
   return { title, subtitle: parts.join(" · ") };
 }
 
+/**
+ * Phones: one compact line (title · summary), leaving room at the end for the
+ * birthday button. Hidden in full screen.
+ */
 function TreeHeader({ title, subtitle }: { title: string; subtitle: string }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
-      <div className="min-w-0">
-        <h1 className="font-heading truncate text-xl font-bold leading-tight text-[var(--foreground)] md:text-[28px]">{title}</h1>
-        <p className="mt-0.5 text-[13px] text-[var(--muted-foreground)] md:mt-1 md:text-sm">{subtitle}</p>
+    <div data-immersive-hide className="flex min-h-14 items-center gap-x-4 pe-20 ps-3 md:min-h-0 md:flex-wrap md:items-end md:justify-between md:gap-y-1 md:px-0">
+      <div className="flex min-w-0 items-baseline gap-2 md:block">
+        <h1 className="font-heading shrink-0 truncate text-lg font-bold leading-tight text-[var(--foreground)] md:text-[28px]">{title}</h1>
+        <p className="min-w-0 truncate text-xs text-[var(--muted-foreground)] md:mt-1 md:text-sm">{subtitle}</p>
       </div>
     </div>
   );
@@ -140,10 +144,12 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   const summary = treeSummary(typedPeople, storyCount ?? null, lang);
 
   return (
-    <div className="flex h-[calc(100svh-var(--topbar-h)-var(--tabbar-h))] flex-col gap-3 p-3 md:gap-4 md:px-6 md:py-5">
+    <div className="flex h-[calc(100svh-var(--topbar-h)-var(--tabbar-h))] flex-col md:gap-4 md:px-6 md:py-5">
       <TreeHeader title={summary.title} subtitle={summary.subtitle} />
-      <div className="canvas-stage relative min-h-0 flex-1 overflow-hidden rounded-[20px] border border-[var(--border)]">
+      {/* Phones: edge to edge. Full screen: `.tree-stage` covers the whole viewport (globals.css). */}
+      <div className="tree-stage canvas-stage relative min-h-0 flex-1 overflow-hidden border-t border-[var(--border)] md:rounded-[20px] md:border">
         <CanvasView
+          allowFullScreen
           initialNodes={nodes}
           initialEdges={edges}
           people={typedPeople}
