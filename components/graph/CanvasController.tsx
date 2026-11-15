@@ -402,7 +402,7 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
   // "Also in the … branch": go straight to the other card and highlight it, with
   // no family panel (on phones that is a sheet covering the map). A minimised
   // generation is restored first, since a hidden card can't be centred.
-  const pendingJump = useRef<string | null>(null);
+  const pendingJump = useRef<{ id: string; row: number } | null>(null);
   const jumpTo = useCallback(
     (id: string) => {
       if (!peopleById.has(id)) return;
@@ -414,7 +414,7 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
       if (!readOnly) mark(id);
       const row = generationOf(nodes as unknown as GraphNode[], id);
       if (row != null && collapsed.has(row)) {
-        pendingJump.current = id;
+        pendingJump.current = { id, row };
         writeCollapsed([...collapsed].filter((r) => r !== row).sort((a, b) => a - b));
       } else {
         centreOn(id, false);
@@ -423,13 +423,14 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
     [peopleById, view, visitFamily, readOnly, mark, nodes, collapsed, centreOn],
   );
   useEffect(() => {
-    const id = pendingJump.current;
-    if (!id) return;
-    const n = shownNodes.find((x) => x.id === id);
-    if (!n || n.hidden) return;
+    const jump = pendingJump.current;
+    if (!jump || collapsed.has(jump.row)) return; // Row not restored yet.
+    // One try once the row is back: if the card still isn't shown, drop the
+    // jump rather than re-centring out of the blue on some later re-render.
     pendingJump.current = null;
-    centreOn(id, false);
-  }, [shownNodes, centreOn]);
+    const n = shownNodes.find((x) => x.id === jump.id);
+    if (n && !n.hidden) centreOn(jump.id, false);
+  }, [shownNodes, collapsed, centreOn]);
 
   // First frame, once cards have been measured: the explicit intent, else fit everything.
   const framed = useRef(false);
@@ -758,7 +759,7 @@ function CanvasControllerInner({ initialEdges, people, lang, readOnly = false, g
       <TopTools
         lang={lang}
         onTidy={() => setTidyConfirm(true)}
-        canTidy={canEdit && isAdmin && finePointer && view === "tree"}
+        canTidy={moveCards && isAdmin && view === "tree"}
         moved={moved}
         busy={tidying}
         besidePanel={!!hub && desktop}

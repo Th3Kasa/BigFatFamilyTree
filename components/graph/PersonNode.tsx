@@ -327,7 +327,7 @@ export function PersonNode({ data, selected, positionAbsoluteX, positionAbsolute
           onClick={openElsewhere}
           aria-label={elsewhereLabel}
           style={{ opacity: dimmed ? DIM_OPACITY : 1 }}
-          className="nodrag absolute inset-x-1.5 bottom-1.5 z-10 flex min-h-[32px] items-center justify-center rounded-xl bg-[var(--background)] px-1.5 py-0.5 text-center text-[11.5px] font-semibold leading-tight text-[var(--primary)] hover:bg-[var(--primary-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+          className="nodrag absolute inset-x-1.5 bottom-1.5 z-10 flex min-h-[32px] before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] items-center justify-center rounded-xl bg-[var(--background)] px-1.5 py-0.5 text-center text-[11.5px] font-semibold leading-tight text-[var(--primary)] hover:bg-[var(--primary-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         >
           <span className="line-clamp-2 underline underline-offset-2">
             <span aria-hidden>↗ </span>
