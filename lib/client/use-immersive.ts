@@ -82,12 +82,14 @@ export function useImmersive(enabled: boolean) {
     }
     const href = pushedHref.current;
     pushedHref.current = null;
+    if (fromHistory || href == null) return;
+    // Decide by address, not by our history flag: Next rewrites the history
+    // state on a router refresh (e.g. after adding a relative), dropping it.
     const state = historyState();
-    if (fromHistory || href == null || !state?.[ENTRY]) return;
     if (window.location.href === href) {
       // Step back over our entry so the next Back press isn't wasted.
       window.history.back();
-    } else {
+    } else if (state?.[ENTRY]) {
       // The address changed meanwhile (e.g. Family view): keep it, just unmark the entry.
       const rest = { ...state };
       delete rest[ENTRY];

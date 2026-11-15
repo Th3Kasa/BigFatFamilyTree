@@ -76,6 +76,16 @@ describe("full-screen tree", () => {
     expect(back).toHaveBeenCalledTimes(1);
   });
 
+  test("exiting still steps back after a router refresh rewrote the history state", () => {
+    act(() => root.render(<Tree />));
+    act(() => api.enter());
+    // Next replaces the entry's state on router.refresh(), dropping our flag.
+    window.history.replaceState({ __NA: true }, "");
+    act(() => api.exit());
+    expect(isOn()).toBe(false);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
   test("Esc leaves full screen, unless it is closing a dialog first", () => {
     act(() => root.render(<Tree />));
     act(() => api.enter());
