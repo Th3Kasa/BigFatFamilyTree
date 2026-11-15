@@ -56,6 +56,7 @@ export function SideNav({ lang, isAdmin, membersBadge = 0 }: Props) {
 
   return (
     <nav
+      data-immersive-hide
       aria-label={t("Main", "القائمة الرئيسية")}
       className="sticky top-[var(--topbar-h)] hidden h-[calc(100svh-var(--topbar-h))] w-[236px] shrink-0 flex-col gap-1 overflow-y-auto border-e border-[var(--border)] bg-[var(--card)] px-3 py-4 md:flex"
     >

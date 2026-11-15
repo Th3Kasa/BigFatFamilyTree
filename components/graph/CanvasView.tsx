@@ -23,6 +23,8 @@ type Props = {
    * badge and the view controls gain "Center on me".
    */
   meId?: string | null;
+  /** Offer full screen (and turn it on when a phone is turned sideways). The main tree page only. */
+  allowFullScreen?: boolean;
 };
 
 export function CanvasView(props: Props) {
@@ -39,6 +41,7 @@ export function CanvasView(props: Props) {
         highlight={props.highlight}
         focusId={props.focusId}
         meId={props.meId}
+        allowFullScreen={props.allowFullScreen}
       />
     </div>
   );

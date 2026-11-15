@@ -19,3 +19,7 @@ export function useMediaQuery(query: string, serverValue = false): boolean {
 
 export const DESKTOP_QUERY = "(min-width: 768px)";
 export const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+/** A mouse or trackpad (not a finger): the only pointer that may drag cards. Mirrors the `fine-pointer:` CSS variant. */
+export const FINE_POINTER_QUERY = "(hover: hover) and (pointer: fine)";
+/** A phone turned sideways: the tree goes full screen by itself. */
+export const PHONE_LANDSCAPE_QUERY = "(orientation: landscape) and (max-height: 500px)";

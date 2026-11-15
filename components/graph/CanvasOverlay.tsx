@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { Info, X } from "lucide-react";
+import { CircleHelp, Info, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { FINE_POINTER_QUERY, useMediaQuery } from "@/lib/client/use-media-query";
 import { VineArtPaths } from "./VineArtPaths";
 import { EDGE_STYLES, GHOST_OPACITY, WIDOWED_GLYPH } from "@/lib/graph/edge-styles";
 import { BARK, LEAF_TONES, coupleVine } from "@/lib/graph/vines";
@@ -38,6 +39,8 @@ export function CanvasOverlay({ lang, readOnly = false, canEdit = false, pathLeg
   const storedDismissed = useSyncExternalStore(noopSubscribe, readHintDismissed, () => true);
   const [dismissed, setDismissed] = useState(false);
   const showHint = !readOnly && !storedDismissed && !dismissed;
+  // The tip only appears after hydration (the server assumes it was dismissed), so this can't mismatch.
+  const touch = !useMediaQuery(FINE_POINTER_QUERY, false);
 
   function dismissHint() {
     setDismissed(true);
@@ -51,26 +54,37 @@ export function CanvasOverlay({ lang, readOnly = false, canEdit = false, pathLeg
   return (
     <>
       {showHint && (
-        <div className="pointer-events-none absolute inset-x-0 top-16 z-30 flex justify-center px-3 md:top-[4.5rem] md:pe-20">
+        // Phones: just above the bottom controls, clear of the generation rail. Computers: top centre, beside the rail.
+        <div className="pointer-events-none absolute inset-x-0 bottom-[4.25rem] z-30 flex justify-center px-3 md:bottom-auto md:top-[4.5rem] md:pe-20 md:ps-44">
           <div
             role="note"
-            className="pointer-events-auto flex max-w-md items-start gap-3 rounded-[20px] border border-[var(--border)] bg-[var(--card)] py-3 pe-2 ps-4 shadow-[var(--shadow-floating)]"
+            className="pointer-events-auto flex max-w-md items-start gap-3 rounded-[20px] border border-[var(--border)] bg-[var(--card)] py-2 pe-1 ps-4 shadow-[var(--shadow-floating)]"
           >
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]" aria-hidden />
-            <p className="text-sm leading-relaxed text-[var(--foreground)]">
+            <Info className="mt-3 h-4 w-4 shrink-0 text-[var(--primary)]" aria-hidden />
+            <p className="py-2 text-sm leading-relaxed text-[var(--foreground)]">
               <strong className="font-semibold">{t("Tip: ", "نصيحة: ")}</strong>
-              {canEdit
-                ? t(
-                    "Click anyone to see their family. The dashed boxes show who's missing: click one to add them.",
-                    "انقر على أي شخص لترى عائلته. المربعات المنقّطة تُظهر من ينقص: انقر على أحدها لإضافته.",
-                  )
-                : t("Click anyone to see their family.", "انقر على أي شخص لترى عائلته.")}
+              {touch
+                ? canEdit
+                  ? t(
+                      "Tap anyone to see their family. Pinch to zoom, drag to move. The dashed boxes show who's missing: tap one to add them.",
+                      "اضغط على أي شخص لترى عائلته. باعد إصبعيك للتكبير واسحب للتنقل. المربعات المنقّطة تُظهر من ينقص: اضغط على أحدها لإضافته.",
+                    )
+                  : t(
+                      "Tap anyone to see their family. Pinch to zoom, drag to move.",
+                      "اضغط على أي شخص لترى عائلته. باعد إصبعيك للتكبير واسحب للتنقل.",
+                    )
+                : canEdit
+                  ? t(
+                      "Click anyone to see their family. The dashed boxes show who's missing: click one to add them.",
+                      "انقر على أي شخص لترى عائلته. المربعات المنقّطة تُظهر من ينقص: انقر على أحدها لإضافته.",
+                    )
+                  : t("Click anyone to see their family.", "انقر على أي شخص لترى عائلته.")}
             </p>
             <button
               type="button"
               onClick={dismissHint}
               aria-label={t("Dismiss tip", "إخفاء النصيحة")}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               <X className="h-4 w-4" aria-hidden />
             </button>
@@ -97,6 +111,7 @@ function Legend({ lang, pathLegend }: { lang: "ar" | "en"; pathLegend: boolean }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault(); // Esc closes the legend first, not full screen.
         setOpen(false);
         buttonRef.current?.focus();
       }
@@ -138,12 +153,13 @@ function Legend({ lang, pathLegend }: { lang: "ar" | "en"; pathLegend: boolean }
         </div>
       )}
 
-      <div className="flex items-center gap-3 rounded-full border border-[var(--border)] bg-[var(--background)] py-1 pe-1 ps-3.5 text-xs text-[var(--muted-foreground)] shadow-[var(--shadow-floating)]">
-        <span className="hidden items-center gap-1.5 sm:flex">
+      {/* Phones: a single round button, so the bottom row never collides (in any language). */}
+      <div className="flex items-center gap-3 rounded-full border border-[var(--border)] bg-[var(--background)] text-xs text-[var(--muted-foreground)] shadow-[var(--shadow-floating)] md:ps-3.5">
+        <span className="hidden items-center gap-1.5 md:flex">
           <VineSwatch />
           {t("Parent and child", "والد وطفل")}
         </span>
-        <span className="hidden items-center gap-1.5 sm:flex">
+        <span className="hidden items-center gap-1.5 md:flex">
           <VineSwatch twined />
           {t("Married", "متزوجان")}
         </span>
@@ -153,9 +169,10 @@ function Legend({ lang, pathLegend }: { lang: "ar" | "en"; pathLegend: boolean }
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}
           onClick={() => setOpen((v) => !v)}
-          className="inline-flex h-9 items-center rounded-full px-3 text-xs font-semibold text-[var(--primary)] transition-colors hover:bg-[var(--primary-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+          className="inline-flex h-11 min-w-11 items-center justify-center rounded-full text-xs font-semibold text-[var(--primary)] transition-colors hover:bg-[var(--primary-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] md:px-3"
         >
-          {t("All line types", "كل أنواع الخطوط")}
+          <CircleHelp aria-hidden className="h-5 w-5 md:hidden" />
+          <span className="sr-only md:not-sr-only">{t("All line types", "كل أنواع الخطوط")}</span>
         </button>
       </div>
     </div>

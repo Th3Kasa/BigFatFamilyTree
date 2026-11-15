@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Fraunces, IBM_Plex_Sans_Arabic } from "next/font/google";
 import "./globals.css";
 import { getLang } from "@/lib/lang/server";
@@ -35,6 +35,17 @@ export const metadata: Metadata = {
   title: "Big Fat Family Tree",
   description:
     "Our family tree, stories and photos in one friendly place, for every generation.",
+  // Added to an iPhone's Home Screen, it opens full screen like an app.
+  appleWebApp: { capable: true, title: "Big Fat Family", statusBarStyle: "default" },
+};
+
+// `cover` lets the page use the whole screen around the notch; the
+// env(safe-area-inset-*) padding in the shell keeps content clear of it.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#FFFFFF",
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

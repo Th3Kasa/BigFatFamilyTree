@@ -35,7 +35,7 @@ export function TopBar({ user, lang, role }: TopBarProps) {
 
   if (!user) {
     return (
-      <header className="sticky top-0 z-40 flex h-[var(--topbar-h)] items-center gap-3 border-b border-[var(--border)] bg-[var(--card)] px-3 sm:px-5">
+      <header className="sticky top-0 z-40 flex h-[var(--topbar-h)] items-center gap-3 border-b border-[var(--border)] bg-[var(--card)] px-3 pt-[env(safe-area-inset-top,0px)] sm:px-5">
         <Brand lang={lang} />
         <div className="ms-auto flex items-center gap-2">
           <LanguageToggle lang={lang} />
@@ -51,7 +51,8 @@ export function TopBar({ user, lang, role }: TopBarProps) {
   }
 
   return (
-    <header className="sticky top-0 z-40 flex h-[var(--topbar-h)] items-center gap-2 border-b border-[var(--border)] bg-[var(--card)] px-3 sm:gap-4 sm:px-5">
+    // The safe-area padding keeps it below the notch when the app runs from the Home Screen; hidden in full screen.
+    <header data-immersive-hide className="sticky top-0 z-40 flex h-[var(--topbar-h)] items-center gap-2 border-b border-[var(--border)] bg-[var(--card)] px-3 pt-[env(safe-area-inset-top,0px)] sm:gap-4 sm:px-5">
       <Brand lang={lang} />
 
       {/* Desktop search pill; on phones the bottom bar's "Search" tab takes over */}
