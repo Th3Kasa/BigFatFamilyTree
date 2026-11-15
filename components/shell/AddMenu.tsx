@@ -146,7 +146,7 @@ export function AddMenu({ lang, role }: { lang: Lang; role?: string }) {
                     <button
                       type="button"
                       onClick={() => setStep({ kind: "pick", then: "context" })}
-                      className="rounded font-semibold text-[var(--primary)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                      className="relative rounded font-semibold text-[var(--primary)] underline-offset-2 after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                     >
                       {t("change", "تغيير")}
                     </button>

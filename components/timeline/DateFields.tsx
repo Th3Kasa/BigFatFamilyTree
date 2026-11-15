@@ -21,7 +21,7 @@ export function DateFields({
   const yearId = useId();
   const precId = useId();
   const field =
-    "h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--card)] px-3 text-[15px] focus-visible:border-[var(--ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
+    "h-11 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--card)] px-3 text-base md:text-[15px] focus-visible:border-[var(--ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
   return (
     <div className="grid grid-cols-2 gap-2">
       <div>

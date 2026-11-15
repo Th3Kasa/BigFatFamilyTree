@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useId, useState } from "react";
 import { PartialDateField } from "@/components/ui/partial-date-field";
 import { useFormStatus } from "react-dom";
 import { X } from "lucide-react";
@@ -47,7 +47,9 @@ const GENDER_LABELS: Record<"f" | "m", { en: string; ar: string }> = {
   m: { en: "Male",   ar: "ذكر" },
 };
 
-const INPUT_CLS = "w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400";
+// 16px text and 44px tall on phones so iOS doesn't zoom in on focus; 14px from tablet up.
+const INPUT_CLS =
+  "w-full min-h-11 border border-[var(--border)] rounded-lg px-3 py-2 text-base md:text-sm bg-[var(--card)] text-[var(--foreground)] focus-visible:outline-none focus-visible:border-[var(--ring)] focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
 
 function SubmitButton({ label }: { label: string }) {
   const { pending } = useFormStatus();
@@ -55,7 +57,7 @@ function SubmitButton({ label }: { label: string }) {
     <button
       type="submit"
       disabled={pending}
-      className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-semibold transition-colors"
+      className="w-full min-h-12 py-2.5 px-4 rounded-full bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50 text-[var(--primary-foreground)] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2"
     >
       {pending ? "Saving…" : label}
     </button>
@@ -94,6 +96,7 @@ export function PersonForm({ action, initialData, people, lang, submitLabel }: P
             name="given_en"
             defaultValue={initialData?.given_en ?? ""}
             placeholder="e.g. Basem"
+            autoComplete="off"
             className={INPUT_CLS}
           />
           {fieldError("given_en") && (
@@ -104,24 +107,24 @@ export function PersonForm({ action, initialData, people, lang, submitLabel }: P
 
       <div>
         <label htmlFor="family_name_en" className="block text-xs text-gray-500 mb-1">Family name (EN)</label>
-        <input id="family_name_en" name="family_name_en" defaultValue={initialData?.family_name_en ?? ""} placeholder="e.g. Morkos" className={INPUT_CLS} />
+        <input id="family_name_en" name="family_name_en" defaultValue={initialData?.family_name_en ?? ""} placeholder="e.g. Morkos" autoComplete="off" className={INPUT_CLS} />
       </div>
 
       <div>
         <label htmlFor="father_name_en" className="block text-xs text-gray-500 mb-1">Father name (EN)</label>
-        <input id="father_name_en" name="father_name_en" defaultValue={initialData?.father_name_en ?? ""} className={INPUT_CLS} />
+        <input id="father_name_en" name="father_name_en" defaultValue={initialData?.father_name_en ?? ""} autoComplete="off" className={INPUT_CLS} />
       </div>
 
       <div>
         <label htmlFor="grandfather_name_en" className="block text-xs text-gray-500 mb-1">Grandfather name (EN)</label>
-        <input id="grandfather_name_en" name="grandfather_name_en" defaultValue={initialData?.grandfather_name_en ?? ""} className={INPUT_CLS} />
+        <input id="grandfather_name_en" name="grandfather_name_en" defaultValue={initialData?.grandfather_name_en ?? ""} autoComplete="off" className={INPUT_CLS} />
       </div>
 
-      <div>
-        <p className="text-xs text-gray-500 mb-2">Gender</p>
+      <fieldset>
+        <legend className="text-xs text-gray-500 mb-2">Gender</legend>
         <div className="flex gap-4">
           {(["f", "m"] as const).map((g) => (
-            <label key={g} className="flex items-center gap-2 text-sm cursor-pointer">
+            <label key={g} className="flex min-h-11 items-center gap-2 text-sm cursor-pointer">
               <input
                 type="radio"
                 name="gender"
@@ -131,15 +134,15 @@ export function PersonForm({ action, initialData, people, lang, submitLabel }: P
                     ? initialData.gender === g
                     : g === "m"
                 }
-                className="accent-amber-500"
+                className="h-5 w-5 accent-[var(--primary)]"
               />
               {GENDER_LABELS[g].en}
             </label>
           ))}
         </div>
-      </div>
+      </fieldset>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <ParentPickerField
           label="Father"
           placeholder="Pick…"
@@ -254,6 +257,9 @@ function ParentPickerField({
         ? person.given_ar ?? person.given_en
         : person.given_en ?? person.given_ar) ?? "—"
     : null;
+  const uid = useId();
+  const labelId = `${uid}-label`;
+  const valueId = `${uid}-value`;
   const initials = person
     ? (((lang === "ar" ? person.given_ar : person.given_en) ?? "?")[0] ?? "?").toUpperCase() +
       (((lang === "ar" ? person.family_name_ar : person.family_name_en) ?? "")[0] ?? "").toUpperCase()
@@ -261,13 +267,15 @@ function ParentPickerField({
 
   return (
     <div>
-      <label className="mb-1 block text-xs text-gray-500">{label}</label>
+      <p id={labelId} className="mb-1 block text-xs text-gray-500">{label}</p>
       <input type="hidden" name={name} value={value ?? ""} />
       <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={onOpen}
-          className="group flex h-10 flex-1 items-center gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 text-sm shadow-sm transition-[background-color,border-color] hover:border-[var(--accent)]/60 hover:bg-[var(--muted)]/40"
+          aria-labelledby={`${labelId} ${valueId}`}
+          aria-haspopup="dialog"
+          className="group flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 text-sm shadow-sm transition-[background-color,border-color] hover:border-[var(--accent)]/60 hover:bg-[var(--muted)]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
         >
           {person ? (
             <>
@@ -279,22 +287,22 @@ function ParentPickerField({
                   {initials}
                 </AvatarFallback>
               </Avatar>
-              <span className="truncate text-left text-[var(--foreground)]">
+              <span id={valueId} className="truncate text-start text-[var(--foreground)]">
                 {display}
               </span>
             </>
           ) : (
-            <span className="text-[var(--muted-foreground)]">{placeholder}</span>
+            <span id={valueId} className="text-[var(--muted-foreground)]">{placeholder}</span>
           )}
         </button>
         {value && (
           <button
             type="button"
             onClick={onClear}
-            aria-label="Clear"
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] transition-[background-color,color] hover:bg-[var(--destructive)]/10 hover:text-[var(--destructive)]"
+            aria-label={lang === "ar" ? `مسح: ${label}` : `Clear: ${label}`}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] transition-[background-color,color] hover:bg-[var(--destructive)]/10 hover:text-[var(--destructive)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" aria-hidden />
           </button>
         )}
       </div>

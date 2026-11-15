@@ -221,7 +221,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
           <div className="relative h-[132px] bg-[#EFE3D3] sm:h-[180px]">
             <Link
               href={`/?focus=${encodeURIComponent(personId)}`}
-              className="absolute start-3 top-3 inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--card)] px-4 text-sm font-semibold text-[var(--foreground)] shadow-sm transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:start-4 sm:top-4"
+              className="absolute start-3 top-3 inline-flex h-11 items-center gap-1.5 rounded-full bg-[var(--card)] px-4 text-sm font-semibold text-[var(--foreground)] shadow-sm transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] sm:start-4 sm:top-4"
             >
               <BackIcon className="h-4 w-4" aria-hidden />
               {t("Back to tree", "العودة إلى الشجرة")}
@@ -490,7 +490,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
               }
               action={
                 canEdit && (family.missingParent.father || family.missingParent.mother) ? (
-                  <Link href={`/?focus=${encodeURIComponent(personId)}`} className="text-sm font-semibold text-[var(--primary)] hover:underline">
+                  <Link href={`/?focus=${encodeURIComponent(personId)}`} className="-my-2 inline-flex min-h-11 items-center rounded-full px-1 text-sm font-semibold text-[var(--primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]">
                     {t("Add a parent on the tree", "أضف أحد الوالدين على الشجرة")}
                   </Link>
                 ) : null

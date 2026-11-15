@@ -169,7 +169,7 @@ export function PersonCombobox({ label, people, value, onChange, lang }: Props) 
           onBlur={close}
           onKeyDown={onKeyDown}
           className={cn(
-            "h-11 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--card)] ps-12 text-sm text-[var(--foreground)]",
+            "h-11 min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--card)] ps-12 text-base text-[var(--foreground)] md:text-sm",
             selected ? "pe-12" : "pe-3",
             "placeholder:text-[var(--muted-foreground)]",
             "focus-visible:border-[var(--ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
@@ -221,12 +221,12 @@ export function PersonCombobox({ label, people, value, onChange, lang }: Props) 
                   id={optionId(i)}
                   role="option"
                   aria-selected={p.id === value}
-                  // mousedown (not click) so the input keeps focus and blur doesn't swallow the pick.
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    pick(p);
-                  }}
-                  onMouseMove={() => active !== i && setActive(i)}
+                  // Cancelling mousedown keeps focus in the input (so blur doesn't close the list);
+                  // picking on click works for mouse, pen and touch, and a finger that scrolls
+                  // the list doesn't pick anyone.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pick(p)}
+                  onPointerMove={() => active !== i && setActive(i)}
                   className={cn(
                     "flex min-h-[44px] cursor-pointer items-center gap-3 px-3 py-1.5 text-sm",
                     i === active && "bg-[var(--muted)]",

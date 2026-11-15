@@ -39,11 +39,11 @@ export type AddRelativeProps = {
 };
 
 const field =
-  "h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-[15px] text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus-visible:border-[var(--ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
+  "h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-base md:text-[15px] text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus-visible:border-[var(--ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
 const labelCls = "mb-1 block text-[13px] font-semibold text-[var(--foreground)]";
 const chip = (on: boolean) =>
   cn(
-    "inline-flex h-9 items-center rounded-full px-3.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
+    "inline-flex h-11 md:h-9 items-center rounded-full px-3.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
     on ? "bg-[var(--foreground)] text-white" : "border border-[var(--border-strong)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)]",
   );
 

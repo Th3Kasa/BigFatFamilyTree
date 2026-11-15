@@ -27,6 +27,20 @@ export function useDocumentLang(): Lang {
   );
 }
 
+/**
+ * On touch devices the on-screen keyboard can cover the field that just got focus.
+ * Once the keyboard has slid up, scroll that field to the middle of what's left.
+ */
+function keepFocusedFieldVisible(e: React.FocusEvent<HTMLFormElement>) {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) return;
+  if (!window.matchMedia?.("(pointer: coarse)").matches) return;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.setTimeout(() => {
+    if (document.activeElement === el) el.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+  }, 300);
+}
+
 export function ErrorNote({ message }: { message: string | null }) {
   if (!message) return null;
   return (
@@ -161,7 +175,7 @@ export function SignupForm({ lang, onDone, onSignIn }: Props) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+    <form onSubmit={onSubmit} onFocus={keepFocusedFieldVisible} className="flex flex-col gap-4" noValidate>
       {/* 1. Family PIN */}
       <PinField
         lang={lang}

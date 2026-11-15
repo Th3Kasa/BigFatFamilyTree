@@ -166,7 +166,7 @@ export function Composer({
   const pill =
     "inline-flex min-h-11 items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--card)] px-4 text-sm font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-50";
   const field =
-    "w-full rounded-xl border border-[var(--border-strong)] bg-[var(--card)] px-3 text-[15px] focus-visible:border-[var(--ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
+    "w-full rounded-xl border border-[var(--border-strong)] bg-[var(--card)] px-3 text-base md:text-[15px] focus-visible:border-[var(--ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
 
   return (
     <form onSubmit={submit} className="rounded-[20px] border border-[var(--border)] bg-[var(--card)] p-4" aria-label={t(`Share a memory of ${firstName}`, `شارك ذكرى عن ${firstName}`)}>
@@ -199,9 +199,12 @@ export function Composer({
                   setPhotos(photos.filter((_, k) => k !== i));
                 }}
                 aria-label={t(`Remove photo ${i + 1}`, `إزالة الصورة ${i + 1}`)}
-                className="absolute end-1 top-1 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="group absolute end-0 top-0 flex h-11 w-11 items-center justify-center rounded-full text-white focus-visible:outline-none"
               >
-                <X className="h-4 w-4" aria-hidden />
+                {/* The visible 32px circle; the button around it is the 44px tap area. */}
+                <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-full bg-black/60 group-focus-visible:ring-2 group-focus-visible:ring-white">
+                  <X className="h-4 w-4" />
+                </span>
               </button>
             </li>
           ))}
