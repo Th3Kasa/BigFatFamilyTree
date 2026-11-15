@@ -25,6 +25,7 @@ describe("requiresApproval", () => {
     expect(requiresApproval("/authors")).toBe(true);
     expect(requiresApproval("/api/me/statusx")).toBe(true);
     expect(requiresApproval("/api/me")).toBe(true);
+    expect(requiresApproval("/api/me/status/child")).toBe(true);
   });
   it("never asks about static files", () => {
     expect(requiresApproval("/logo.png")).toBe(false);
@@ -79,6 +80,8 @@ describe("middleware matcher semantics", () => {
     expect(isPublicPath("/api/me/status")).toBe(true);
     expect(isPublicPath("/api/me")).toBe(false);
     expect(isPublicPath("/api/me/other")).toBe(false);
+    expect(isPublicPath("/api/me/status/child")).toBe(false);
+    expect(isPublicPath("/api/me/status.json")).toBe(false);
   });
 });
 

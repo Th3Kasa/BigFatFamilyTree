@@ -2,6 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { getSignedInUserId } from "@/lib/members/auth";
 import { isApproved } from "@/lib/members/approval";
+import { checkLimit } from "@/lib/ratelimit";
 import type { MyStatus } from "@/lib/members/status-poll";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +18,10 @@ const NO_STORE = { "cache-control": "no-store" };
 export async function GET() {
   const auth = await getSignedInUserId();
   if (!auth) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
+
+  // Polling is 2-4 calls a minute; the generic limit (60/min) only stops scripts.
+  const { success } = await checkLimit("generic", auth.userId);
+  if (!success) return NextResponse.json({ error: "rate_limited" }, { status: 429, headers: NO_STORE });
 
   const { data, error } = await auth.supabase
     .from("profiles")

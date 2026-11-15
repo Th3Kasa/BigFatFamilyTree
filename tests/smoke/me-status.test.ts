@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { getSignedInUserId } = vi.hoisted(() => ({ getSignedInUserId: vi.fn() }));
 vi.mock("@/lib/members/auth", () => ({ getSignedInUserId }));
+const { checkLimit } = vi.hoisted(() => ({ checkLimit: vi.fn() }));
+vi.mock("@/lib/ratelimit", () => ({ checkLimit }));
 
 import { GET } from "@/app/api/me/status/route";
 import { parseMyStatus } from "@/lib/members/status-poll";
@@ -22,10 +24,20 @@ function signedIn(result: { data: unknown; error: { message: string } | null }) 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  checkLimit.mockResolvedValue({ success: true, limit: 60, remaining: 59, reset: 0 });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 describe("GET /api/me/status", () => {
+  it("is a 429 for a caller over the rate limit, keyed on their own id", async () => {
+    signedIn({ data: { role: "editor", approved_at: null, person_id: null }, error: null });
+    checkLimit.mockResolvedValue({ success: false, limit: 60, remaining: 0, reset: 0 });
+    const res = await GET();
+    expect(res.status).toBe(429);
+    expect(checkLimit).toHaveBeenCalledWith("generic", ME);
+    expect(parseMyStatus(await res.json())).toBeNull();
+  });
+
   it("is a 401 when signed out, with no status in the body", async () => {
     getSignedInUserId.mockResolvedValue(null);
     const res = await GET();

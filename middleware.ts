@@ -15,7 +15,10 @@ import {
 
 // /api/me/status checks the session itself and answers signed-out callers with
 // a 401 (a JSON poller can't follow a redirect to the login page).
-const PUBLIC_PREFIXES = ["/login", "/update-password", "/auth/callback", "/api/auth", "/api/me/status", "/_next", "/favicon.ico", "/privacy"];
+// Exact-match only, so a route added later under the same path never becomes
+// public by accident.
+const PUBLIC_EXACT = ["/api/me/status"];
+const PUBLIC_PREFIXES = ["/login", "/update-password", "/auth/callback", "/api/auth", "/_next", "/favicon.ico", "/privacy"];
 
 // File extensions that should bypass auth (static assets under /public).
 // Includes images, fonts, icons, and OG/manifest files.
@@ -28,6 +31,7 @@ export function isPublicPath(pathname: string): boolean {
   // itself stays behind auth + RLS.
   if (pathname === "/") return true;
   if (PUBLIC_FILE_EXT.test(pathname)) return true;
+  if (PUBLIC_EXACT.includes(pathname)) return true;
   return PUBLIC_PREFIXES.some(
     (p) =>
       pathname === p ||
