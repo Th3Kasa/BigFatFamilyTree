@@ -10,6 +10,7 @@ import { BirthdayNotice } from "@/components/shell/BirthdayNotice";
 import { RoleProvider, type EditableScope } from "@/components/providers/role-provider";
 import { WelcomeTour } from "@/components/onboarding/WelcomeTour";
 import { PresenceHeartbeat } from "@/components/shell/PresenceHeartbeat";
+import { LinkWatcher } from "@/components/shell/LinkWatcher";
 import type { Lang } from "@/lib/lang/server";
 
 type Props = {
@@ -67,6 +68,7 @@ export function AppShell({ user, lang, role, editable, membersBadge, mustChangeP
       <PeopleSheet lang={lang} />
       <BirthdayNotice lang={lang} />
       <PresenceHeartbeat />
+      <LinkWatcher lang={lang} />
       <Suspense fallback={null}>
         <WelcomeTour lang={lang} />
       </Suspense>

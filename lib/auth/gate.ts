@@ -5,7 +5,12 @@
 // The cookie is a convenience for routing only. Data stays protected by RLS
 // (public.is_approved()), so a stale cookie can never expose anything.
 
-/** Routes an unapproved, signed-in user may still open. */
+/**
+ * Routes an unapproved, signed-in user may still open. /api/me/status tells a
+ * waiting account (only) whether it has been let in, for /welcome's polling.
+ */
+/** Exact-match only (a later sibling route must not inherit this access). */
+const UNAPPROVED_ALLOWED_EXACT = ["/api/me/status"];
 const UNAPPROVED_ALLOWED_PREFIXES = ["/welcome", "/login", "/update-password", "/auth", "/api/auth", "/_next", "/privacy"];
 
 const STATIC_FILE_EXT =
@@ -19,6 +24,7 @@ export function isStaticFile(pathname: string): boolean {
 /** Does this path need the caller to be approved? (Only asked for signed-in users.) */
 export function requiresApproval(pathname: string): boolean {
   if (isStaticFile(pathname)) return false;
+  if (UNAPPROVED_ALLOWED_EXACT.includes(pathname)) return false;
   return !UNAPPROVED_ALLOWED_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + "/"));
 }
 
