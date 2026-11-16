@@ -89,6 +89,14 @@ describe("composePoster on a big family", () => {
   });
 });
 
+describe("orientation", () => {
+  test.each(PAPER_IDS)("every %s poster is landscape", (paper) => {
+    const c = composePoster(big.people, big.relationships, paper, "en")!;
+    expect(c.orientation).toBe("landscape");
+    expect(c.pageWidth).toBeGreaterThan(c.pageHeight);
+  });
+});
+
 describe("reading direction", () => {
   test("in Arabic, panels are numbered from the right", () => {
     const c = composePoster(big.people, big.relationships, "A1", "ar")!;

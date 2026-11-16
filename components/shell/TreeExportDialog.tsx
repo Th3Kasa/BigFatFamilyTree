@@ -20,6 +20,8 @@ import {
   type Readability,
 } from "@/lib/print/poster-compose";
 import { PAPER_IDS, absolutePositions, paperName, type PaperId } from "@/lib/print/poster-layout";
+import { coupleLine, soloAnchor } from "@/lib/graph/geometry";
+import { NODE_HEIGHT, NODE_WIDTH } from "@/lib/graph/node-size";
 import type { PosterProgress } from "@/lib/print/poster-pdf";
 import type { TreeExportData } from "@/lib/actions/tree-export";
 import { cn } from "@/lib/utils";
@@ -511,6 +513,40 @@ function PosterPreview({ composition: c, title, lang }: { composition: Compositi
       ),
     [c],
   );
+  // The family lines, simplified to straight strokes: enough to read the preview as a tree.
+  const lines = useMemo(
+    () =>
+      c.blocks.flatMap((p) => {
+        const at = absolutePositions(p.block.nodes);
+        const X = (x: number) => p.left + x * p.scale;
+        const Y = (y: number) => p.top + y * p.scale;
+        const out: string[] = [];
+        for (const e of p.block.edges) {
+          const d = e.data;
+          if (d?.edgeKind === "spouse") {
+            const a = at.get(e.source);
+            const b = at.get(e.target);
+            if (a && b) out.push(coupleLine(a, b, d.lane ?? 0).points.map((pt, i) => `${i ? "L" : "M"}${X(pt.x)} ${Y(pt.y)}`).join(" "));
+          } else if (d?.edgeKind === "family-branch") {
+            const [aId, bId] = d.partnerNodeIds ?? [null, null];
+            const a = aId ? at.get(aId) : undefined;
+            if (!a) continue;
+            const b = bId ? at.get(bId) : undefined;
+            const start = b ? coupleLine(a, b, d.lane ?? 0).anchor : soloAnchor(a);
+            const kids = (d.childIds ?? []).map((id) => at.get(id)).filter((r): r is NonNullable<typeof r> => !!r);
+            if (kids.length === 0) continue;
+            const top = Math.min(...kids.map((k) => k.y));
+            const mid = (Math.max(start.y, a.y + NODE_HEIGHT) + top) / 2;
+            const xs = kids.map((k) => k.x + NODE_WIDTH / 2);
+            let path = `M${X(start.x)} ${Y(start.y)} V${Y(mid)} M${X(Math.min(start.x, ...xs))} ${Y(mid)} H${X(Math.max(start.x, ...xs))}`;
+            for (const k of kids) path += ` M${X(k.x + NODE_WIDTH / 2)} ${Y(mid)} V${Y(k.y)}`;
+            out.push(path);
+          }
+        }
+        return out.map((d, i) => ({ key: `${p.block.id}:${i}`, d }));
+      }),
+    [c],
+  );
   const w = 160 * c.scale;
   const h = 128 * c.scale;
   return (
@@ -531,6 +567,9 @@ function PosterPreview({ composition: c, title, lang }: { composition: Compositi
         {c.blocks.map((p) =>
           p.tone ? <rect key={p.block.id} x={p.x} y={p.y} width={p.width} height={p.height} rx={Math.min(24 * c.scale, p.width * 0.04)} fill={p.tone.tint} stroke={p.tone.ink} strokeOpacity={0.5} strokeWidth={Math.max(1, c.pageWidth / 900)} /> : null,
         )}
+        {lines.map((l) => (
+          <path key={l.key} d={l.d} fill="none" stroke="#5B3A1E" strokeWidth={Math.max(1.5, 5 * c.scale)} strokeLinejoin="round" />
+        ))}
         {cards.map((k) => (
           <rect key={k.key} x={k.x} y={k.y} width={w} height={h} rx={w * 0.1} fill="#FFFFFF" stroke={k.ink} strokeWidth={Math.max(0.8, w * 0.05)} />
         ))}

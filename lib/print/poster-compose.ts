@@ -429,12 +429,15 @@ function bestPack(blocks: Block[], box: { width: number; height: number }): { sc
   return { ...found, crown };
 }
 
-/** Lays one plan out on one sheet, both ways up, and keeps the larger. */
+/** Posters print landscape: wide like the tree itself, and the way most frames hang above a sofa or a sideboard. */
+export const ORIENTATIONS: readonly ("portrait" | "landscape")[] = ["landscape"];
+
+/** Lays one plan out on one sheet. */
 function fitPlan(plan: Plan, paper: PaperId): Composition | null {
   if (plan.blocks.length === 0) return null;
   const { short, long } = PAPERS[paper];
   let best: Composition | null = null;
-  for (const orientation of ["portrait", "landscape"] as const) {
+  for (const orientation of ORIENTATIONS) {
     const pageWidth = orientation === "portrait" ? short : long;
     const pageHeight = orientation === "portrait" ? long : short;
     const boxes = sheetBoxes(pageWidth, pageHeight);
@@ -445,7 +448,8 @@ function fitPlan(plan: Plan, paper: PaperId): Composition | null {
     const usedW = packed.width * scale;
     const usedH = packed.height * scale;
     const x0 = boxes.area.x + (boxes.area.width - usedW) / 2;
-    let y = boxes.area.y + (boxes.area.height - usedH) / 2;
+    // A little above the middle: spare room sits under the tree, where the eye expects it.
+    let y = boxes.area.y + (boxes.area.height - usedH) * 0.38;
     const placed: PlacedBlock[] = [];
     const place = (it: Item, x: number, top: number, width: number, height: number, number: number | null) => {
       const b = it.block.bounds;
@@ -509,21 +513,28 @@ function fitPlan(plan: Plan, paper: PaperId): Composition | null {
   return best;
 }
 
+/** Names this big read from a step back. */
+const WALL_PT = 10;
+/** Past this, larger names aren't worth splitting the tree for. */
+const ENOUGH_PT = 12;
 /**
  * Every panel makes the poster a little busier to read, so a fold has to earn
  * its place: each one costs this share of the name size when choosing.
  */
 const PANEL_COST = 0.0035;
-const worth = (c: Composition) => c.scale * Math.max(0.5, 1 - PANEL_COST * c.folds);
+const worth = (c: Composition) => Math.min(c.namePt, ENOUGH_PT) * Math.max(0.5, 1 - PANEL_COST * c.folds);
 
-/** The best composition of this family on this paper: large names, without more panels than they're worth. */
+/**
+ * The best composition of this family on this paper. A family that reads well
+ * on the wall as one connected tree prints that way. Otherwise: large names,
+ * without more panels than they're worth.
+ */
 export function composeOn(plans: Plan[], paper: PaperId): Composition | null {
-  let best: Composition | null = null;
-  for (const plan of plans) {
-    const c = fitPlan(plan, paper);
-    if (c && (!best || worth(c) > worth(best))) best = c;
-  }
-  return best;
+  const fitted = plans.map((plan) => fitPlan(plan, paper)).filter((c): c is Composition => !!c);
+  if (fitted.length === 0) return null;
+  const whole = fitted.filter((c) => c.folds === 0 && c.namePt >= WALL_PT);
+  if (whole.length > 0) return whole.reduce((a, b) => (b.scale > a.scale ? b : a));
+  return fitted.reduce((a, b) => (worth(b) > worth(a) || (worth(b) === worth(a) && b.folds < a.folds) ? b : a));
 }
 
 export function composePoster(people: PersonInput[], relationships: RelationshipInput[], paper: PaperId, lang: Lang): Composition | null {
