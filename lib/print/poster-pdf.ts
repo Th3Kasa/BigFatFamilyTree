@@ -1,13 +1,11 @@
 /**
- * Builds the printable family tree PDF, in the browser, from the same layout
- * and the same vines as the canvas. The tree is printed at the name size the
- * reader chose, across as many sheets as it needs; each sheet overlaps its
- * neighbour so they can be cut and joined, and a map page shows where each
- * sheet goes. Lines, leaves and cards stay vector, so they are sharp at any
- * size. Photos are embedded at print resolution. Names are drawn by the
- * browser's own text engine and embedded at high resolution, which is what
- * makes Arabic join correctly and lets any script print in the site's fonts.
- * Load this module on demand: it pulls in the PDF library.
+ * Builds the printable family tree: one sheet, ready to frame. The layout comes
+ * from poster-compose (the tree folded into numbered family panels that fill
+ * the paper); this draws it. Lines, leaves, cards and panels stay vector, so
+ * they are sharp at any size. Photos are embedded at print resolution. Words
+ * are drawn by the browser's own text engine and embedded at high resolution,
+ * which is what makes Arabic join correctly and lets any script print in the
+ * site's fonts. Load this module on demand: it pulls in the PDF library.
  */
 
 import {
@@ -20,7 +18,6 @@ import {
   moveTo,
   popGraphicsState,
   pushGraphicsState,
-  rectangle,
   rgb,
   type PDFFont,
   type PDFImage,
@@ -29,42 +26,30 @@ import {
 import { EDGE_STYLES, GHOST_OPACITY, WIDOWED_GLYPH } from "@/lib/graph/edge-styles";
 import { marriageLabel } from "@/lib/graph/family-view";
 import { coupleLine, type Rect } from "@/lib/graph/geometry";
-import { LANE_STEP, NODE_HEIGHT, NODE_WIDTH } from "@/lib/graph/node-size";
-import { buildGraphElements, type GraphEdge, type GraphNode, type PersonInput, type RelationshipInput } from "@/lib/graph/transform";
+import { NODE_HEIGHT, NODE_WIDTH } from "@/lib/graph/node-size";
+import type { GraphEdge, GraphNode, PersonInput } from "@/lib/graph/transform";
 import { BARK, LEAF_TONES, VEIN, VEIN_WIDTH, coupleVine, familyVineFromCards, linkVine, sprigVine, type VineArt } from "@/lib/graph/vines";
 import { countGenerations } from "@/lib/people/stats";
 import { avatarTone, initialsOf, lifeYears } from "@/lib/people/display";
 import { PHOTO_SIZES } from "@/lib/storage/sign";
 import { getNameParts } from "@/lib/utils";
-import {
-  NAME_UNITS,
-  PAGE_MARGIN,
-  PAGE_OVERLAP,
-  TITLE_UNITS,
-  absolutePositions,
-  isVisible,
-  mapView,
-  planTiles,
-  posterBounds,
-  tileView,
-  type Bounds,
-  type NameSize,
-  type PaperId,
-  type TilePlan,
-  type View,
-} from "./poster-layout";
+import { PANEL_HEADING, PANEL_PAD, PRINT_NAME_UNITS, type Composition, type PlacedBlock } from "./poster-compose";
+import { absolutePositions, type View } from "./poster-layout";
 
 type Lang = "ar" | "en";
 type Fonts = { sans: string; display: string };
 
-export type PosterProgress = { stage: "photos" | "cards" | "pages" | "saving"; done: number; total: number };
+export type PosterProgress = { stage: "photos" | "cards" | "saving"; done: number; total: number };
 
 export type PosterInput = {
+  composition: Composition;
+  /** Everyone on the poster as stored (the composition's cards drop links that leave their panel), for the facts line. */
   people: PersonInput[];
-  relationships: RelationshipInput[];
   lang: Lang;
-  paper: PaperId;
-  nameSize: NameSize;
+  /** "The Haddad Family", or "The family of Karim and Huda" for one branch. */
+  title: string;
+  /** Family name most people share: their cards leave it out. */
+  familyName: string | null;
   /** Today's date, already worded for the reader. */
   printedOn: string;
   onProgress?: (p: PosterProgress) => void;
@@ -72,7 +57,7 @@ export type PosterInput = {
   cancelled?: () => boolean;
 };
 
-export type PosterResult = { bytes: Uint8Array; missingPhotos: number; pages: number };
+export type PosterResult = { bytes: Uint8Array; missingPhotos: number };
 
 export class PosterCancelled extends Error {}
 
@@ -86,7 +71,7 @@ const LABEL_H = NODE_HEIGHT - LABEL_TOP - 3;
 const INK = "#241517";
 const MUTED = "#6B5B5E";
 const PRIMARY = "#7A1631";
-const CUT = "#8A7A7C";
+const CARD_EDGE = "#D9CCC7";
 
 /** Below this, zooming in on screen turns names to mush, whatever the paper size. */
 const MIN_PX_PER_UNIT = 3.2;
@@ -189,6 +174,14 @@ function textImage(lines: Line[], widthU: number, heightU: number, pxPerU: numbe
   return canvasPng(canvas);
 }
 
+/** How wide a line of text is, in the same units as its size. */
+function textWidth(text: string, size: number, weight: number, family: string): number {
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return text.length * size * 0.55;
+  ctx.font = `${weight} 100px ${family}`;
+  return (ctx.measureText(text).width / 100) * size;
+}
+
 /**
  * Adds a picture to the PDF right away. Left to itself the library keeps every
  * decoded picture in memory and compresses them all in one go when saving, which
@@ -265,8 +258,8 @@ function pen(page: PDFPage, view: View, extraScale = 1, shiftX = 0, shiftY = 0) 
   const y = page.getHeight() - view.top - shiftY * view.scale;
   const scale = view.scale * extraScale;
   return {
-    fill(d: string, color: string) {
-      if (d) page.drawSvgPath(d, { x, y, scale, color: hex(color), borderWidth: 0 });
+    fill(d: string, color: string, opacity = 1) {
+      if (d) page.drawSvgPath(d, { x, y, scale, color: hex(color), opacity, borderWidth: 0 });
     },
     stroke(d: string, color: string, width: number, dash?: string, opacity = 1) {
       if (!d) return;
@@ -287,6 +280,9 @@ function pen(page: PDFPage, view: View, extraScale = 1, shiftX = 0, shiftY = 0) 
     },
   };
 }
+
+/** The page itself as a view: one unit is one point, from the top-left. */
+const PAGE_VIEW: View = { left: 0, top: 0, scale: 1 };
 
 /** Places an image given its box in canvas units. */
 function placeImage(page: PDFPage, view: View, image: PDFImage, x: number, y: number, w: number, h: number) {
@@ -324,42 +320,64 @@ function drawRoundImage(page: PDFPage, view: View, image: PDFImage, cxU: number,
   page.pushOperators(popGraphicsState());
 }
 
-/** Something on the poster: where it is (to skip sheets it isn't on), and how to draw it. */
-type Drawable = { box: Bounds; draw: (page: PDFPage, view: View) => void };
+/** Digits and Latin letters in a standard PDF font (no embedding), centred on a point given in page points from the top-left. */
+function drawCentredText(page: PDFPage, font: PDFFont, text: string, x: number, yFromTop: number, size: number, color: string) {
+  page.drawText(text, { x: x - font.widthOfTextAtSize(text, size) / 2, y: page.getHeight() - yFromTop - size * 0.35, size, font, color: hex(color) });
+}
 
-const boxOf = (rects: Rect[], pad: number): Bounds => ({
-  minX: Math.min(...rects.map((r) => r.x)) - pad,
-  minY: Math.min(...rects.map((r) => r.y)) - pad,
-  maxX: Math.max(...rects.map((r) => r.x + NODE_WIDTH)) + pad,
-  maxY: Math.max(...rects.map((r) => r.y + NODE_HEIGHT)) + pad,
-});
+/** A filled circle with a number in it: the family badges. Centre and radius in page points from the top-left. */
+function drawBadge(page: PDFPage, font: PDFFont, n: number, cx: number, cy: number, r: number, ink: string) {
+  page.drawCircle({ x: cx, y: page.getHeight() - cy, size: r, color: hex(ink), borderColor: rgb(1, 1, 1), borderWidth: Math.max(0.6, r * 0.12) });
+  const text = String(n);
+  drawCentredText(page, font, text, cx, cy, r * (text.length > 2 ? 0.85 : text.length > 1 ? 1.0 : 1.2), "#FFFFFF");
+}
+
+// ── What goes on the poster ──────────────────────────────────────────────────
+
+type CardContext = {
+  lang: Lang;
+  familyName: string | null;
+  /** Where each person's own card is: a family number, or null for the top of the tree. */
+  homeOf: Map<string, number | null>;
+};
 
 /** The words on one card. */
-function cardLines(node: GraphNode, lang: Lang): Line[] {
+function cardLines(node: GraphNode, placed: PlacedBlock, ctx: CardContext): Line[] {
+  const { lang } = ctx;
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
   const { person } = node.data;
   if (person.is_placeholder) {
-    return [{ text: t("Unknown parent", "والد غير معروف"), size: 15, weight: 700, color: MUTED, wrap: true }];
+    return [{ text: t("Unknown parent", "والد غير معروف"), size: 18, weight: 700, color: MUTED, wrap: true }];
   }
   const { given, family } = getNameParts(person, lang);
-  const lines: Line[] = [{ text: given || t("Unnamed", "بدون اسم"), size: NAME_UNITS, weight: 700, color: INK, wrap: true }];
+  const showFamily = !!family && family.trim() !== (ctx.familyName ?? "").trim();
+  // A family line takes room: the given name shrinks a little to make it.
+  const nameSize = showFamily ? PRINT_NAME_UNITS * 0.86 : PRINT_NAME_UNITS;
+  const lines: Line[] = [{ text: given || t("Unnamed", "بدون اسم"), size: nameSize, weight: 700, color: INK, wrap: true }];
+  if (showFamily) lines.push({ text: family, size: 14.5, weight: 500, color: INK });
+
   if (node.data.refOf) {
+    const home = ctx.homeOf.get(person.id);
+    const accent = home != null ? (placed.tone?.ink ?? PRIMARY) : PRIMARY;
     lines.push({
-      text: family ? t(`Also in the ${family} branch`, `أيضًا في فرع ${family}`) : t("Also elsewhere in the tree", "موجود أيضًا في مكان آخر من الشجرة"),
-      size: 12,
-      weight: 500,
-      color: PRIMARY,
+      text: home != null ? t(`Also in family ${home}`, `أيضًا في العائلة ${home}`) : t("Also at the top of the tree", "أيضًا في أعلى الشجرة"),
+      size: 13,
+      weight: 600,
+      color: accent,
     });
     return lines;
   }
-  if (family) lines.push({ text: family, size: 14.5, weight: 500, color: INK });
   const years = lifeYears(person.birth_date, person.death_date, lang);
-  if (years) lines.push({ text: years, size: 12, weight: 500, color: MUTED });
+  if (years) lines.push({ text: years, size: 13, weight: 500, color: MUTED });
+  const next = placed.seeFamily.get(node.id);
+  if (next != null) lines.push({ text: t(`Their family: ${next}`, `${person.gender === "f" ? "عائلتها" : "عائلته"}: ${next}`), size: 13, weight: 700, color: PRIMARY });
   return lines;
 }
 
-/** Vines, past-marriage lines and adoption links: drawn behind the cards. */
-function vineDrawables(edges: GraphEdge[], at: Map<string, Rect>): Drawable[] {
+type Drawable = (page: PDFPage) => void;
+
+/** Vines, past-marriage lines and adoption links of one block: drawn behind its cards. */
+function vineDrawables(edges: GraphEdge[], at: Map<string, Rect>, view: View): Drawable[] {
   const out: Drawable[] = [];
   for (const e of edges) {
     const d = e.data;
@@ -370,8 +388,7 @@ function vineDrawables(edges: GraphEdge[], at: Map<string, Rect>): Drawable[] {
       const b = (bId && at.get(bId)) || null;
       const kids = (d.childIds ?? []).filter((c) => at.has(c)).map((c) => ({ id: c, rect: at.get(c)!, width: NODE_WIDTH }));
       const vine = familyVineFromCards({ a, b, lane: d.lane ?? 0 }, kids, e.id);
-      if (!vine) continue;
-      out.push({ box: boxOf([a, ...(b ? [b] : []), ...kids.map((k) => k.rect)], 60 + LANE_STEP * 3), draw: (page, view) => pen(page, view).art(vine.art) });
+      if (vine) out.push((page) => pen(page, view).art(vine.art));
     } else if (d?.edgeKind === "spouse") {
       const a = at.get(e.source);
       const b = at.get(e.target);
@@ -380,310 +397,284 @@ function vineDrawables(edges: GraphEdge[], at: Map<string, Rect>): Drawable[] {
       const twined = status === "current" && !d.implicit;
       const vine = coupleVine(a, b, d.lane ?? 0, e.id, twined);
       const style = d.implicit ? { stroke: EDGE_STYLES.parentChild.stroke, dash: "1 5" } : status === "divorced" ? EDGE_STYLES.coupleDivorced : EDGE_STYLES.coupleWidowed;
-      out.push({
-        box: boxOf([a, b], 40 + LANE_STEP * 3),
-        draw: (page, view) =>
-          twined
-            ? pen(page, view).art(vine.art)
-            : pen(page, view).stroke(vine.line, style.stroke, d.implicit ? 1.5 : 2, style.dash, status !== "current" ? GHOST_OPACITY + 0.15 : 1),
-      });
+      out.push((page) =>
+        twined
+          ? pen(page, view).art(vine.art)
+          : pen(page, view).stroke(vine.line, style.stroke, d.implicit ? 1.5 : 2, style.dash, status !== "current" ? GHOST_OPACITY + 0.15 : 1),
+      );
     } else if (d?.edgeKind === "adopted" || d?.edgeKind === "guardian") {
       const from = at.get(e.source);
       const to = at.get(e.target);
       if (!from || !to) continue;
       const style = d.edgeKind === "adopted" ? EDGE_STYLES.adopted : EDGE_STYLES.guardian;
       const line = linkVine({ x: from.x + NODE_WIDTH / 2, y: from.y + NODE_HEIGHT }, { x: to.x + NODE_WIDTH / 2, y: to.y }, e.id);
-      out.push({ box: boxOf([from, to], 20), draw: (page, view) => pen(page, view).stroke(line, style.stroke, 2, style.dash) });
+      out.push((page) => pen(page, view).stroke(line, style.stroke, 2, style.dash));
     }
   }
   return out;
 }
 
-/** The title, a line of facts, and a branch reaching in from each side. */
-async function titleDrawable(doc: PDFDocument, b: Bounds, plan: TilePlan, people: PersonInput[], input: PosterInput, fonts: Fonts): Promise<Drawable> {
-  const { lang } = input;
+/** "312 people · 6 generations · 16 November 2026". */
+function factsLine(people: PersonInput[], printedOn: string, lang: Lang): string {
   const real = people.filter((p) => !p.is_placeholder);
   const generations = countGenerations(real);
-  const facts = lang === "ar"
-    ? `${real.length === 1 ? "شخص واحد" : `${real.length} أشخاص`} · ${generations === 1 ? "جيل واحد" : `${generations} أجيال`} · ${input.printedOn}`
-    : `${real.length} ${real.length === 1 ? "person" : "people"} · ${generations} ${generations === 1 ? "generation" : "generations"} · ${input.printedOn}`;
-  const { width: w, height: h } = TITLE_UNITS;
-  // Headline-sized type stays crisp at about 200 dpi, and this is the biggest picture in the file.
-  const pxPerU = Math.min(3, Math.max(0.6, (plan.scale / 72) * 200));
-  const image = await embedNow(
-    doc,
-    await textImage(
-      [
-        { text: lang === "ar" ? "عائلة بيغ فات" : "The Big Fat Family", size: 140, weight: 700, color: PRIMARY, display: true },
-        { text: facts, size: 50, weight: 500, color: MUTED },
-      ],
-      w,
-      h,
-      pxPerU,
-      fonts,
-      lang,
-    ),
-  );
-  const middle = (b.minX + b.maxX) / 2;
-  const x = middle - w / 2;
-  const y = b.minY + 30;
-
-  // Branches on a coarser grid (bigger leaves), thickest at the outside.
-  const grid = 2.6;
-  const reach = Math.min((x - b.minX - 60) / grid, 600);
-  const sprigs: { art: VineArt; shiftX: number }[] = [];
-  if (reach > 120) {
-    const gap = 50;
-    sprigs.push({ art: sprigVine({ x: 0, y: 0 }, { x: reach, y: 0 }, "sprig-left"), shiftX: x - gap - reach * grid });
-    sprigs.push({ art: sprigVine({ x: reach, y: 0 }, { x: 0, y: 0 }, "sprig-right"), shiftX: x + w + gap });
-  }
-  const sprigY = y + h * 0.42;
-  return {
-    box: { minX: b.minX, maxX: b.maxX, minY: y - 80, maxY: y + h + 80 },
-    draw: (page, view) => {
-      placeImage(page, view, image, x, y, w, h);
-      for (const s of sprigs) pen(page, view, grid, s.shiftX, sprigY).art(s.art);
-    },
-  };
-}
-
-/** Plain digits and Latin letters for page numbers on the map (standard PDF font, no embedding). */
-function drawCentredText(page: PDFPage, font: PDFFont, text: string, x: number, y: number, size: number, color: string) {
-  page.drawText(text, { x: x - font.widthOfTextAtSize(text, size) / 2, y: y - size * 0.35, size, font, color: hex(color) });
+  return lang === "ar"
+    ? `${real.length === 1 ? "شخص واحد" : `${real.length} أشخاص`} · ${generations === 1 ? "جيل واحد" : `${generations} أجيال`} · ${printedOn}`
+    : `${real.length} ${real.length === 1 ? "person" : "people"} · ${generations} ${generations === 1 ? "generation" : "generations"} · ${printedOn}`;
 }
 
 export async function buildPosterPdf(input: PosterInput): Promise<PosterResult> {
-  const { people, relationships, lang, paper, nameSize } = input;
+  const { composition: c, lang } = input;
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
   const stopIfCancelled = () => {
     if (input.cancelled?.()) throw new PosterCancelled();
   };
 
-  const { nodes, edges } = buildGraphElements(people, relationships, lang);
-  const bounds = posterBounds(nodes, edges);
-  const plan = planTiles(bounds, paper, nameSize);
-  const at = absolutePositions(nodes);
-  const { scale } = plan;
-
   const doc = await PDFDocument.create();
-  doc.setTitle(t("The Big Fat Family Tree", "شجرة عائلة بيغ فات"));
+  doc.setTitle(input.title);
   doc.setCreator("Big Fat Family Tree");
   doc.setProducer("Big Fat Family Tree");
   doc.setLanguage(lang);
-  const numbers = await doc.embedFont(StandardFonts.HelveticaBold);
+  const digits = await doc.embedFont(StandardFonts.HelveticaBold);
 
-  const linesById = new Map(nodes.map((n) => [n.id, cardLines(n, lang)]));
-  const fonts = await prepareFonts([...[...linesById.values()].flat().map((l) => l.text), "The Big Fat Family", "عائلة بيغ فات"]);
+  const homeOf = new Map<string, number | null>();
+  for (const p of c.blocks) for (const id of p.block.members) homeOf.set(id, p.number);
+  const cardCtx: CardContext = { lang, familyName: input.familyName, homeOf };
+  const facts = factsLine(input.people, input.printedOn, lang);
+
+  const labelsOf = new Map<PlacedBlock, Map<string, Line[]>>();
+  for (const p of c.blocks) labelsOf.set(p, new Map(p.block.nodes.map((n) => [n.id, cardLines(n, p, cardCtx)])));
+  const headingOf = (p: PlacedBlock) =>
+    p.block.kind === "others"
+      ? t("More of the family", "المزيد من العائلة")
+      : (() => {
+          const names = p.block.heads;
+          const joined = names.length <= 1 ? names[0] ?? "" : `${names.slice(0, -1).join(", ")} ${t("and", "و")} ${names[names.length - 1]}`;
+          return t(`The family of ${joined}`, `عائلة ${joined}`);
+        })();
+  const fonts = await prepareFonts([
+    ...[...labelsOf.values()].flatMap((m) => [...m.values()].flat().map((l) => l.text)),
+    ...c.blocks.map(headingOf),
+    input.title,
+    facts,
+  ]);
   stopIfCancelled();
 
+  const { scale } = c;
   // Photos first: the slowest step, and the one that can partly fail.
-  const photoUrls = [...new Set(nodes.flatMap((n) => (n.data.person.photo_url && !n.data.person.is_placeholder ? [n.data.person.photo_url] : [])))];
+  const photoUrls = [...new Set(c.blocks.flatMap((p) => p.block.nodes.flatMap((n) => (n.data.person.photo_url && !n.data.person.is_placeholder ? [n.data.person.photo_url] : []))))];
   const photoPx = Math.min(1024, Math.max(MIN_PHOTO_PX, Math.ceil(((AVATAR_R * 2 * scale) / 72) * PRINT_DPI)));
   const photos = await loadPhotos(doc, photoUrls, photoPx, input);
   stopIfCancelled();
 
-  // Everything on the poster is prepared once; each sheet then draws only what lands on it.
+  const page = doc.addPage([c.pageWidth, c.pageHeight]);
+  const ph = c.pageHeight;
   const pxPerU = Math.min(MAX_PX_PER_UNIT, Math.max(MIN_PX_PER_UNIT, (scale / 72) * PRINT_DPI));
-  const behind = vineDrawables(edges, at);
-  const front: Drawable[] = [await titleDrawable(doc, bounds, plan, people, input, fonts)];
+  // Text drawn straight in page points: 4 px per point is about 290 dpi.
+  const pagePx = 4;
 
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    const rect = at.get(node.id);
-    if (!rect) continue;
-    const { person } = node.data;
-    const quiet = person.is_placeholder || !!node.data.refOf;
-    const photo = person.photo_url && !person.is_placeholder ? photos.get(person.photo_url) : undefined;
-    const tone = avatarTone(person.id);
-    const initials = photo
-      ? null
-      : await embedNow(
-          doc,
-          await textImage(
-            [{ text: person.is_placeholder ? "?" : initialsOf(person, lang), size: 22, weight: 700, color: person.is_placeholder ? MUTED : tone.fg }],
-            AVATAR_R * 2,
-            AVATAR_R * 2,
-            pxPerU,
-            fonts,
-            lang,
-          ),
-        );
-    const label = await embedNow(doc, await textImage(linesById.get(node.id) ?? [], LABEL_W, LABEL_H, pxPerU, fonts, lang));
-    const cx = rect.x + NODE_WIDTH / 2;
-    const cy = rect.y + AVATAR_CY;
-    front.push({
-      box: boxOf([rect], 2),
-      draw: (page, view) => {
-        page.drawSvgPath(roundedPath(rect.x, rect.y, NODE_WIDTH, NODE_HEIGHT, CARD_RADIUS), {
-          x: view.left,
-          y: page.getHeight() - view.top,
-          scale: view.scale,
-          color: rgb(1, 1, 1),
-          borderColor: hex(quiet ? "#B5A6A8" : "#D9CCC7"),
-          borderWidth: quiet ? 1.6 : 1.2,
-          borderDashArray: quiet ? [5, 4] : undefined,
-        });
-        if (photo) {
-          drawRoundImage(page, view, photo, cx, cy, AVATAR_R);
-        } else if (initials) {
-          pen(page, view).fill(circlePath(cx, cy, AVATAR_R), person.is_placeholder ? "#F3ECE8" : tone.bg);
-          placeImage(page, view, initials, cx - AVATAR_R, cy - AVATAR_R, AVATAR_R * 2, AVATAR_R * 2);
-        }
-        placeImage(page, view, label, rect.x + (NODE_WIDTH - LABEL_W) / 2, rect.y + LABEL_TOP, LABEL_W, LABEL_H);
-      },
-    });
-    input.onProgress?.({ stage: "cards", done: i + 1, total: nodes.length });
-    await breathe();
-    stopIfCancelled();
+  // ── Frame: a double rule inside the white edge ──
+  const f = c.frame;
+  page.drawRectangle({ x: f.x, y: ph - f.y - f.height, width: f.width, height: f.height, borderColor: hex(PRIMARY), borderWidth: Math.max(1, Math.min(f.width, f.height) * 0.0012) });
+  const inset = Math.min(f.width, f.height) * 0.006;
+  page.drawRectangle({ x: f.x + inset, y: ph - f.y - f.height + inset, width: f.width - 2 * inset, height: f.height - 2 * inset, borderColor: hex(PRIMARY), borderWidth: 0.5, borderOpacity: 0.7 });
+
+  // ── Title, facts and a branch reaching in from each side ──
+  {
+    const box = c.title;
+    const titleSize = box.height * 0.55;
+    const factsSize = box.height * 0.17;
+    const titleW = Math.min(box.width * 0.7, Math.max(textWidth(input.title, titleSize, 700, fonts.display), textWidth(facts, factsSize, 500, fonts.sans)) * 1.08);
+    const tx = box.x + (box.width - titleW) / 2;
+    const image = await embedNow(
+      doc,
+      await textImage(
+        [
+          { text: input.title, size: titleSize, weight: 700, color: PRIMARY, display: true },
+          { text: facts, size: factsSize, weight: 500, color: MUTED },
+        ],
+        titleW,
+        box.height,
+        pagePx,
+        fonts,
+        lang,
+      ),
+    );
+    placeImage(page, PAGE_VIEW, image, tx, box.y, titleW, box.height);
+    // Sprigs are drawn on a 2.6× grid (bigger leaves) and reach towards the title.
+    const grid = Math.max(0.6, box.height / 150);
+    const gap = box.height * 0.25;
+    const reach = Math.min((tx - box.x - gap) / grid, 520);
+    if (reach > 80) {
+      const y = box.y + box.height * 0.36;
+      pen(page, PAGE_VIEW, grid, tx - gap - reach * grid, y).art(sprigVine({ x: 0, y: 0 }, { x: reach, y: 0 }, "sprig-left"));
+      pen(page, PAGE_VIEW, grid, tx + titleW + gap, y).art(sprigVine({ x: reach, y: 0 }, { x: 0, y: 0 }, "sprig-right"));
+    }
   }
 
-  // Marriage labels: on top of everything, as on the canvas.
-  for (const e of edges) {
-    const d = e.data;
-    if (d?.edgeKind !== "spouse") continue;
-    const a = at.get(e.source);
-    const b = at.get(e.target);
-    if (!a || !b) continue;
-    const status = d.status ?? "current";
-    const text = (!d.implicit && (d.showOrder || status !== "current") ? marriageLabel(d.showOrder ? d.ordinal : null, status, lang) : "") || (status === "widowed" ? WIDOWED_GLYPH : "");
-    if (!text) continue;
-    const style = status === "divorced" ? EDGE_STYLES.coupleDivorced : status === "widowed" ? EDGE_STYLES.coupleWidowed : EDGE_STYLES.coupleCurrent;
-    const parts = text.split(" · ");
-    // Just narrower than the gap between neighbouring partners, so it never covers a card.
-    const boxW = 76;
-    const boxH = parts.length * 14 + 4;
-    const pos = coupleLine(a, b, d.lane ?? 0).label;
-    const top = pos.placement === "below" ? pos.y - 8 : pos.y - boxH + 6;
-    const color = status === "widowed" ? MUTED : style.stroke;
-    const image = await embedNow(doc, await textImage(parts.map((p) => ({ text: p, size: 11, weight: 700, color })), boxW, boxH, pxPerU, fonts, lang));
-    front.push({
-      box: { minX: pos.x - boxW / 2, maxX: pos.x + boxW / 2, minY: top, maxY: top + boxH },
-      draw: (page, view) => {
-        pen(page, view).fill(roundedPath(pos.x - boxW / 2, top, boxW, boxH, 5), "#FFFFFF");
-        placeImage(page, view, image, pos.x - boxW / 2, top, boxW, boxH);
-      },
-    });
+  // ── Family panels: tint, heading and number ──
+  for (const p of c.blocks) {
+    if (p.block.kind === "crown" || !p.tone) continue;
+    const r = Math.min(24 * scale, p.width * 0.04);
+    pen(page, PAGE_VIEW).fill(roundedPath(p.x, p.y, p.width, p.height, r), p.tone.tint);
+    pen(page, PAGE_VIEW).stroke(roundedPath(p.x, p.y, p.width, p.height, r), p.tone.ink, Math.max(0.5, 1.4 * scale), undefined, 0.55);
+    const headH = PANEL_HEADING * scale * 0.8;
+    const headTop = p.y + PANEL_PAD * scale * 0.6;
+    const badgeR = headH * 0.42;
+    const textSize = headH * 0.5;
+    const heading = headingOf(p);
+    const padX = PANEL_PAD * scale;
+    const textW = Math.max(1, Math.min(p.width - 2 * padX - 2.6 * badgeR, textWidth(heading, textSize, 700, fonts.display) * 1.06));
+    const groupW = 2 * badgeR + badgeR * 0.6 + textW;
+    const gx = p.x + (p.width - groupW) / 2;
+    const rtl = lang === "ar";
+    const badgeX = rtl ? gx + groupW - badgeR : gx + badgeR;
+    const textX = rtl ? gx : gx + 2 * badgeR + badgeR * 0.6;
+    const img = await embedNow(doc, await textImage([{ text: heading, size: textSize, weight: 700, color: p.tone.ink, display: true }], textW, headH, pagePx, fonts, lang));
+    placeImage(page, PAGE_VIEW, img, textX, headTop, textW, headH);
+    drawBadge(page, digits, p.number!, badgeX, headTop + headH / 2, badgeR, p.tone.ink);
   }
   stopIfCancelled();
 
-  const drawPoster = (page: PDFPage, view: View) => {
-    for (const item of behind) if (isVisible(view, item.box)) item.draw(page, view);
-    for (const item of front) if (isVisible(view, item.box)) item.draw(page, view);
-  };
+  // ── Each block's tree: vines behind, then cards, then marriage labels ──
+  const totalCards = c.blocks.reduce((s, p) => s + p.block.nodes.length, 0);
+  let doneCards = 0;
+  for (const p of c.blocks) {
+    const view: View = { left: p.left, top: p.top, scale };
+    const at = absolutePositions(p.block.nodes);
+    for (const draw of vineDrawables(p.block.edges, at, view)) draw(page);
+    const labels = labelsOf.get(p)!;
+    const ring = p.tone?.ink ?? BARK;
 
-  const { pageWidth: pw, pageHeight: ph, columns, rows } = plan;
-  const pageNumber = (c: number, r: number) => (plan.tiles > 1 ? 2 : 1) + r * columns + c;
-  const total = plan.pages;
-
-  // ── Map page: the whole tree, which sheet goes where, and how to join them ──
-  if (plan.tiles > 1) {
-    const page = doc.addPage([pw, ph]);
-    const m = PAGE_MARGIN;
-    const textW = Math.min(pw - 2 * m, 640);
-    const textH = 120;
-    const [mmW, mmH] = plan.posterMm;
-    const size = `${(mmW / 1000).toFixed(1)} × ${(mmH / 1000).toFixed(1)} ${t("m", "م")}`;
-    const steps: Line[] = [
-      { text: t("How to put your family tree together", "كيف تجمع شجرة عائلتك"), size: 22, weight: 700, color: PRIMARY, display: true, align: "start" },
-      {
-        text: t(
-          `${plan.tiles} pages: ${columns} across and ${rows} down. Joined, the poster is about ${size}.`,
-          `${plan.tiles} صفحة: ${columns} بالعرض و${rows} بالطول. عند تجميعها يصبح الملصق نحو ${size}.`,
-        ),
-        size: 12,
-        weight: 600,
-        color: INK,
-        align: "start",
-      },
-      { text: t(`1. Print every page on ${paper} paper at “Actual size” (100%).`, `1. اطبع كل الصفحات على ورق ${paper} بخيار «الحجم الفعلي» (100%).`), size: 11, weight: 500, color: INK, align: "start" },
-      { text: t("2. Lay them out like the map below. Each page's number is printed at its foot.", "2. رتّبها كما في الخريطة أدناه. رقم كل صفحة مطبوع في أسفلها."), size: 11, weight: 500, color: INK, align: "start" },
-      { text: t("3. Cut along the dashed lines on each page's left and top edges.", "3. قصّ على الخط المتقطع في الحافتين اليسرى والعليا من كل صفحة."), size: 11, weight: 500, color: INK, align: "start" },
-      {
-        text: t(
-          "4. Lay each page over the page to its left and the page above it, cut edges on the small marks, so the vines line up. Then tape.",
-          "4. ضع كل صفحة فوق الصفحة التي على يسارها والصفحة التي فوقها، والحواف المقصوصة على العلامات الصغيرة، حتى تتصل الأغصان، ثم ثبّتها بشريط لاصق.",
-        ),
-        size: 11,
-        weight: 500,
-        color: INK,
-        align: "start",
-      },
-    ];
-    const instructions = await embedNow(doc, await textImage(steps, textW, textH, 3, fonts, lang));
-    page.drawImage(instructions, { x: lang === "ar" ? pw - m - textW : m, y: ph - m - textH, width: textW, height: textH });
-
-    const box = { x: m, y: m + textH + 12, width: pw - 2 * m, height: ph - 2 * m - textH - 12 };
-    // Fit the joined sheets, not just the tree: the outer sheets' outlines include their share of the margin.
-    const joinedW = columns * (plan.contentWidth - PAGE_OVERLAP) + PAGE_OVERLAP;
-    const joinedH = rows * (plan.contentHeight - PAGE_OVERLAP) + PAGE_OVERLAP;
-    const sheetsMinX = bounds.minX - plan.offsetX / scale;
-    const sheetsMinY = bounds.minY - plan.offsetY / scale;
-    const view = mapView({ minX: sheetsMinX, minY: sheetsMinY, maxX: sheetsMinX + joinedW / scale, maxY: sheetsMinY + joinedH / scale }, box);
-    drawPoster(page, view);
-    // Each sheet's slice, numbered as it is printed.
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < columns; c++) {
-        const v = tileView(plan, c, r).visible!;
-        const x0 = view.left + v.minX * view.scale;
-        const y0 = ph - view.top - v.maxY * view.scale;
-        const w = (v.maxX - v.minX) * view.scale;
-        const h = (v.maxY - v.minY) * view.scale;
-        page.drawRectangle({ x: x0, y: y0, width: w, height: h, borderColor: hex(PRIMARY), borderWidth: 0.8, borderOpacity: 0.85 });
-        const n = String(pageNumber(c, r));
-        const fontSize = Math.max(6, Math.min(18, h * 0.35, (w * 0.6) / Math.max(1, n.length)));
-        page.drawCircle({ x: x0 + w / 2, y: y0 + h / 2, size: fontSize * 0.85, color: rgb(1, 1, 1), opacity: 0.9 });
-        drawCentredText(page, numbers, n, x0 + w / 2, y0 + h / 2, fontSize, PRIMARY);
+    for (const node of p.block.nodes) {
+      const rect = at.get(node.id);
+      if (!rect) continue;
+      const { person } = node.data;
+      const copy = person.is_placeholder || !!node.data.refOf;
+      const photo = person.photo_url && !person.is_placeholder ? photos.get(person.photo_url) : undefined;
+      const tone = avatarTone(person.id);
+      const initials = photo
+        ? null
+        : await embedNow(
+            doc,
+            await textImage(
+              [{ text: person.is_placeholder ? "?" : initialsOf(person, lang), size: 22, weight: 700, color: person.is_placeholder ? MUTED : tone.fg }],
+              AVATAR_R * 2,
+              AVATAR_R * 2,
+              pxPerU,
+              fonts,
+              lang,
+            ),
+          );
+      const label = await embedNow(doc, await textImage(labels.get(node.id) ?? [], LABEL_W, LABEL_H, pxPerU, fonts, lang));
+      const cx = rect.x + NODE_WIDTH / 2;
+      const cy = rect.y + AVATAR_CY;
+      page.drawSvgPath(roundedPath(rect.x, rect.y, NODE_WIDTH, NODE_HEIGHT, CARD_RADIUS), {
+        x: view.left,
+        y: ph - view.top,
+        scale,
+        color: rgb(1, 1, 1),
+        borderColor: hex(copy ? "#B5A6A8" : CARD_EDGE),
+        borderWidth: copy ? 1.6 : 1.1,
+        borderDashArray: copy ? [5, 4] : undefined,
+      });
+      if (photo) drawRoundImage(page, view, photo, cx, cy, AVATAR_R);
+      else if (initials) {
+        pen(page, view).fill(circlePath(cx, cy, AVATAR_R), person.is_placeholder ? "#F3ECE8" : tone.bg);
+        placeImage(page, view, initials, cx - AVATAR_R, cy - AVATAR_R, AVATAR_R * 2, AVATAR_R * 2);
+      }
+      if (!copy) pen(page, view).stroke(circlePath(cx, cy, AVATAR_R + 1.5), ring, 2.2);
+      placeImage(page, view, label, rect.x + (NODE_WIDTH - LABEL_W) / 2, rect.y + LABEL_TOP, LABEL_W, LABEL_H);
+      // The number of the panel this person's family continues in, on the card's top corner.
+      const next = p.seeFamily.get(node.id);
+      if (next != null) {
+        const target = c.blocks.find((b) => b.number === next);
+        const badgeR = 15 * scale;
+        const corner = lang === "ar" ? rect.x + 14 : rect.x + NODE_WIDTH - 14;
+        drawBadge(page, digits, next, view.left + corner * scale, view.top + (rect.y + 14) * scale, badgeR, target?.tone?.ink ?? PRIMARY);
+      }
+      doneCards++;
+      input.onProgress?.({ stage: "cards", done: doneCards, total: totalCards });
+      if (doneCards % 8 === 0) {
+        await breathe();
+        stopIfCancelled();
       }
     }
-    drawCentredText(page, numbers, `1 / ${total}`, pw / 2, m / 2, 8, MUTED);
+
+    // Marriage labels: on top of everything, as on the canvas.
+    for (const e of p.block.edges) {
+      const d = e.data;
+      if (d?.edgeKind !== "spouse") continue;
+      const a = at.get(e.source);
+      const b = at.get(e.target);
+      if (!a || !b) continue;
+      const status = d.status ?? "current";
+      const text = (!d.implicit && (d.showOrder || status !== "current") ? marriageLabel(d.showOrder ? d.ordinal : null, status, lang) : "") || (status === "widowed" ? WIDOWED_GLYPH : "");
+      if (!text) continue;
+      const style = status === "divorced" ? EDGE_STYLES.coupleDivorced : status === "widowed" ? EDGE_STYLES.coupleWidowed : EDGE_STYLES.coupleCurrent;
+      const parts = text.split(" · ");
+      // Just narrower than the gap between neighbouring partners, so it never covers a card.
+      const boxW = 76;
+      const boxH = parts.length * 14 + 4;
+      const pos = coupleLine(a, b, d.lane ?? 0).label;
+      const top = pos.placement === "below" ? pos.y - 8 : pos.y - boxH + 6;
+      const color = status === "widowed" ? MUTED : style.stroke;
+      const image = await embedNow(doc, await textImage(parts.map((part) => ({ text: part, size: 11, weight: 700, color })), boxW, boxH, pxPerU, fonts, lang));
+      pen(page, view).fill(roundedPath(pos.x - boxW / 2, top, boxW, boxH, 5), "#FFFFFF");
+      placeImage(page, view, image, pos.x - boxW / 2, top, boxW, boxH);
+    }
+    stopIfCancelled();
   }
 
-  // ── The sheets ──
-  let done = 0;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < columns; c++) {
-      const page = doc.addPage([pw, ph]);
-      const view = tileView(plan, c, r);
-      const m = PAGE_MARGIN;
-      // Keep the poster inside the margins: that white border is where the joins and labels go.
-      page.pushOperators(pushGraphicsState(), rectangle(m, m, plan.contentWidth, plan.contentHeight), clip(), endPath());
-      drawPoster(page, view);
-      page.pushOperators(popGraphicsState());
+  // ── Footer: what the lines mean (only the ones on this poster), and where it came from ──
+  {
+    const box = c.footer;
+    const allEdges = c.blocks.flatMap((p) => p.block.edges.map((e) => e.data));
+    const has = (pred: (d: NonNullable<GraphEdge["data"]>) => boolean) => allEdges.some((d) => !!d && pred(d));
+    const items: { label: string; draw: (x: number, y: number, w: number) => void }[] = [];
+    const sample = (color: string, dash?: string, width = 1.6) => (x: number, y: number, w: number) =>
+      page.drawLine({ start: { x, y: ph - y }, end: { x: x + w, y: ph - y }, thickness: width, color: hex(color), dashArray: dash ? dash.split(" ").map(Number) : undefined });
+    items.push({ label: t("Married", "متزوجان"), draw: sample(EDGE_STYLES.coupleCurrent.stroke, undefined, 2.2) });
+    if (has((d) => d.edgeKind === "spouse" && d.status === "divorced")) items.push({ label: t("Divorced", "مطلّقان"), draw: sample(EDGE_STYLES.coupleDivorced.stroke, EDGE_STYLES.coupleDivorced.dash) });
+    if (has((d) => d.edgeKind === "spouse" && d.status === "widowed")) items.push({ label: t("Widowed", "ترمّل"), draw: sample(EDGE_STYLES.coupleWidowed.stroke, EDGE_STYLES.coupleWidowed.dash) });
+    if (has((d) => d.edgeKind === "adopted")) items.push({ label: t("Adopted by", "متبنّى من"), draw: sample(EDGE_STYLES.adopted.stroke, EDGE_STYLES.adopted.dash) });
+    if (has((d) => d.edgeKind === "guardian")) items.push({ label: t("Raised by", "تربّى على يد"), draw: sample(EDGE_STYLES.guardian.stroke, EDGE_STYLES.guardian.dash) });
+    if (c.blocks.some((p) => p.seeFamily.size > 0)) {
+      items.push({
+        label: t("Their family continues in that numbered panel", "تكمل عائلته في اللوحة التي تحمل الرقم"),
+        draw: (x, y, w) => drawBadge(page, digits, 1, x + w / 2, y, box.height * 0.28, PRIMARY),
+      });
+    }
 
-      if (plan.tiles > 1) {
-        const dash = { thickness: 0.7, color: hex(CUT), dashArray: [5, 3] };
-        // Cut lines: on the edges that go over the previous page.
-        if (c > 0) page.drawLine({ start: { x: m, y: 0 }, end: { x: m, y: ph }, ...dash });
-        if (r > 0) page.drawLine({ start: { x: 0, y: ph - m }, end: { x: pw, y: ph - m }, ...dash });
-        // Small marks showing where the next page's cut edge goes.
-        const mark = { thickness: 1, color: hex(PRIMARY) };
-        if (c < columns - 1) {
-          const x = m + plan.contentWidth - PAGE_OVERLAP;
-          page.drawLine({ start: { x, y: ph - m + 2 }, end: { x, y: ph - m + 9 }, ...mark });
-          page.drawLine({ start: { x, y: m - 2 }, end: { x, y: m - 9 }, ...mark });
-        }
-        if (r < rows - 1) {
-          const y = ph - (m + plan.contentHeight - PAGE_OVERLAP);
-          page.drawLine({ start: { x: m - 2, y }, end: { x: m - 9, y }, ...mark });
-          page.drawLine({ start: { x: pw - m + 2, y }, end: { x: pw - m + 9, y }, ...mark });
-          // Once this page's left margin is cut off and the next page covers its right one,
-          // these marks, just inside the left edge, are the ones still showing.
-          if (c > 0) page.drawLine({ start: { x: m + 2, y }, end: { x: m + 9, y }, ...mark });
-        }
-        const footer = t(
-          `Page ${pageNumber(c, r)} of ${total} · row ${r + 1}, column ${c + 1}`,
-          `صفحة ${pageNumber(c, r)} من ${total} · الصف ${r + 1}، العمود ${c + 1}`,
-        );
-        const footW = 300;
-        const footH = 12;
-        const img = await embedNow(doc, await textImage([{ text: footer, size: 8, weight: 600, color: MUTED }], footW, footH, 4, fonts, lang));
-        page.drawImage(img, { x: (pw - footW) / 2, y: (m - footH) / 2, width: footW, height: footH });
+    const size = box.height * 0.42;
+    const sampleW = box.height * 1.1;
+    const gap = box.height * 0.35;
+    const spacer = box.height * 1.1;
+    const cy = box.y + box.height / 2;
+    const colophon = t(`Made with Big Fat Family Tree · ${input.printedOn}`, `صُنعت بواسطة Big Fat Family Tree · ${input.printedOn}`);
+    const colophonW = textWidth(colophon, size, 500, fonts.sans) * 1.06;
+    const colImg = await embedNow(doc, await textImage([{ text: colophon, size, weight: 500, color: MUTED }], colophonW, box.height, pagePx, fonts, lang));
+    const rtl = lang === "ar";
+    placeImage(page, PAGE_VIEW, colImg, rtl ? box.x : box.x + box.width - colophonW, box.y, colophonW, box.height);
+
+    let cursor = rtl ? box.x + box.width : box.x;
+    const room = box.width - colophonW - spacer;
+    let used = 0;
+    for (const item of items) {
+      const w = textWidth(item.label, size, 600, fonts.sans) * 1.06;
+      const span = sampleW + gap + w;
+      if (used + span > room) break;
+      const img = await embedNow(doc, await textImage([{ text: item.label, size, weight: 600, color: INK }], w, box.height, pagePx, fonts, lang));
+      if (rtl) {
+        item.draw(cursor - sampleW, cy, sampleW);
+        placeImage(page, PAGE_VIEW, img, cursor - sampleW - gap - w, box.y, w, box.height);
+        cursor -= span + spacer;
+      } else {
+        item.draw(cursor, cy, sampleW);
+        placeImage(page, PAGE_VIEW, img, cursor + sampleW + gap, box.y, w, box.height);
+        cursor += span + spacer;
       }
-
-      done++;
-      input.onProgress?.({ stage: "pages", done, total: plan.tiles });
-      await breathe();
-      stopIfCancelled();
+      used += span + spacer;
     }
   }
 
@@ -692,5 +683,5 @@ export async function buildPosterPdf(input: PosterInput): Promise<PosterResult> 
   const bytes = await doc.save();
   // The reader may have closed the dialog while it saved: then nothing should download.
   stopIfCancelled();
-  return { bytes, missingPhotos: photoUrls.filter((u) => !photos.has(u)).length, pages: total };
+  return { bytes, missingPhotos: photoUrls.filter((u) => !photos.has(u)).length };
 }
