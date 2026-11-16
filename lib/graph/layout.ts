@@ -49,18 +49,22 @@ const clusterWidth = (c: Cluster) => c.slots.length * NODE_WIDTH + (c.slots.leng
 /** y of a generation row. */
 export const rowY = (generation: number) => generation * ROW_HEIGHT;
 
-export function layoutFamily(
-  people: LayoutPerson[],
-  relationships: LayoutRel[],
-  model: FamilyModel = buildFamilyModel(people, relationships),
-): FamilyLayout {
+/** A group of children hanging from one couple line in a cluster, at `mid` (relative to the cluster's left edge). */
+export type ChildGroup = { mid: number; children: string[] };
+
+/**
+ * The clusters as a forest: each cluster under the cluster its parents are
+ * drawn in (only when that sits in a higher row), cycles from bad data broken.
+ * `groups` lists each cluster's children groups, left to right, already limited
+ * to the clusters that hang under it. Roots are in a stable order.
+ */
+export function clusterForest(model: FamilyModel): { parentOf: Map<string, string>; groups: Map<string, ChildGroup[]>; roots: string[]; treeOf: Map<string, number> } {
   const byId = new Map(model.clusters.map((c) => [c.id, c]));
   const slotIndex = new Map<string, Map<string, number>>();
   for (const c of model.clusters) slotIndex.set(c.id, new Map(c.slots.map((s, i) => [slotKey(s), i])));
 
   // Children groups per cluster, in left-to-right order of their couple line.
-  type Group = { mid: number; children: string[] };
-  const groupsOf = new Map<string, Group[]>();
+  const groupsOf = new Map<string, ChildGroup[]>();
   for (const [unionId, at] of model.drawnAt) {
     const u = model.unions.get(unionId)!;
     if (u.childIds.length === 0 || !at.clusterId) continue;
@@ -75,8 +79,7 @@ export function layoutFamily(
   }
   for (const list of groupsOf.values()) list.sort((a, b) => a.mid - b.mid);
 
-  // The forest, breaking any cycle that bad data could create. A child cluster
-  // must sit below its parent cluster's row to be part of its strip.
+  // A child cluster must sit below its parent cluster's row to be part of its strip.
   const rowOf = (cid: string) => model.generation.get(byId.get(cid)!.coreId) ?? 0;
   const parentOf = new Map<string, string>();
   for (const [cid, groups] of groupsOf) for (const g of groups) for (const child of g.children) {
@@ -106,6 +109,21 @@ export function layoutFamily(
     roots.push(cid);
     walk(cid, roots.length - 1);
   }
+  const groups = new Map<string, ChildGroup[]>();
+  for (const c of model.clusters) groups.set(c.id, kids(c.id));
+  return { parentOf, groups, roots, treeOf };
+}
+
+export function layoutFamily(
+  people: LayoutPerson[],
+  relationships: LayoutRel[],
+  model: FamilyModel = buildFamilyModel(people, relationships),
+): FamilyLayout {
+  const byId = new Map(model.clusters.map((c) => [c.id, c]));
+  const rowOf = (cid: string) => model.generation.get(byId.get(cid)!.coreId) ?? 0;
+  const forest = clusterForest(model);
+  const kids = (cid: string) => forest.groups.get(cid) ?? [];
+  const { roots, treeOf } = forest;
 
   // Strip widths.
   const strip = new Map<string, number>();

@@ -69,29 +69,45 @@ describe("ExportTreeButton", () => {
 });
 
 describe("TreeExportDialog", () => {
-  test("asks for a name size and a paper, says how many pages that makes, and updates as you choose", async () => {
+  test("starts with the whole family and recommends the smallest paper that reads well on the wall", async () => {
     await openDialog("en", async () => ({ ok: true, people: [person("a"), person("b")], relationships: [] }));
     const byName = (name: string) => radios().filter((r) => r.name === name);
-    expect(byName("name-size").map((r) => r.value)).toEqual(["large", "medium", "small"]);
-    expect(byName("paper").map((r) => r.value)).toEqual(["A4", "A3", "A2", "A1", "A0"]);
-    expect(byName("name-size").find((r) => r.checked)?.value).toBe("medium");
-    expect(byName("paper").find((r) => r.checked)?.value).toBe("A3");
-    // Two people fit on one sheet: no map page, a single-page download.
-    expect(page()).toContain("Fits on one A3 page.");
-    expect(buttonNamed("Download A3 PDF")).toBeTruthy();
+    expect(byName("who").find((r) => r.checked)?.value).toBe("all");
+    const papers = byName("paper").map((r) => r.value);
+    expect(papers).toContain("A0");
+    expect(papers).toContain("F50x70");
+    // Two people read well even on A4, so that's the recommendation.
+    expect(byName("paper").find((r) => r.checked)?.value).toBe("A4");
+    expect(page()).toContain("Recommended");
+    expect(page()).toContain("Easy to read on the wall");
+    expect(buttonNamed("Download A4 poster")).toBeTruthy();
+    expect(document.querySelector('svg[role="img"]')?.getAttribute("aria-label")).toMatch(/^Preview: /);
 
-    await act(async () => byName("paper")[0].click());
-    expect(page()).toContain("Fits on one A4 page.");
-    expect(buttonNamed("Download A4 PDF")).toBeTruthy();
+    await act(async () => byName("paper").find((r) => r.value === "A2")!.click());
+    expect(buttonNamed("Download A2 poster")).toBeTruthy();
   });
 
-  test("a wide family spreads over several pages plus a map page", async () => {
-    const many = Array.from({ length: 60 }, (_, i) => ({ ...person(`k${i}`), father_id: "dad" }));
-    await openDialog("en", async () => ({ ok: true, people: [person("dad"), ...many], relationships: [] }));
-    expect(page()).toMatch(/\d+ pages of A3 \(\d+ across, \d+ down\), plus a first page showing how to join them/);
-    expect(buttonNamed("Download A3 PDF")).toBeUndefined();
-    expect([...document.querySelectorAll("button")].some((b) => /^Download \d+-page PDF$/.test(b.textContent?.trim() ?? ""))).toBe(true);
+  test("a big family folds into numbered panels and still fits one sheet", async () => {
+    const { fixtureFamily } = await import("@/lib/print/poster-fixture");
+    const fam = fixtureFamily(300);
+    await openDialog("en", async () => ({ ok: true, ...fam }));
+    expect(page()).toMatch(/on one .+ sheet, with [0-9]+ numbered family panels/);
+    expect(page()).toContain("a poster of one branch prints names larger");
   });
+
+  test("you can choose families by name, and a family inside a ticked one is already included", async () => {
+    const { fixtureFamily } = await import("@/lib/print/poster-fixture");
+    const fam = fixtureFamily(80);
+    await openDialog("en", async () => ({ ok: true, ...fam }));
+    await act(async () => radios().find((r) => r.value === "pick")!.click());
+    expect(page()).toContain("Tick at least one family");
+    const boxes = () => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    await act(async () => boxes()[0].click());
+    expect(boxes().slice(1).every((b) => b.checked && b.disabled)).toBe(true);
+    expect(page()).toContain("Already included");
+    expect(buttonNamed("Download A4 poster") ?? [...document.querySelectorAll("button")].find((b) => /^Download .+ poster$/.test(b.textContent?.trim() ?? ""))).toBeTruthy();
+  });
+
   test("an unlinked account is told how to get access, with no retry", async () => {
     await openDialog("en", async () => ({ ok: false, reason: "not-linked" }));
     expect(page()).toContain("Ask an admin to link your account");
@@ -109,7 +125,7 @@ describe("TreeExportDialog", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(radios()).toHaveLength(8);
+    expect(radios().some((r) => r.name === "paper")).toBe(true);
   });
 
   test("an empty tree says so instead of offering a blank poster", async () => {
@@ -120,6 +136,7 @@ describe("TreeExportDialog", () => {
 
   test("speaks Arabic", async () => {
     await openDialog("ar", async () => ({ ok: true, people: [person("a")], relationships: [] }));
-    expect(page()).toContain("الورق الذي ستطبع عليه");
+    expect(page()).toContain("حجم الورق");
+    expect(page()).toContain("من في الملصق؟");
   });
 });
