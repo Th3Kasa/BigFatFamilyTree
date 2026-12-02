@@ -1,18 +1,29 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { fakeDb, type FakeDb, type Row } from "@/tests/stubs/fake-tables";
 
-const { getViewer, checkLimitStrict, refundLimit, startUpload, trashFile, afterCallbacks, db } = vi.hoisted(() => ({
+const { getViewer, checkLimitStrict, refundLimit, startUpload, trashFile, afterCallbacks, h } = vi.hoisted(() => ({
   getViewer: vi.fn(),
   checkLimitStrict: vi.fn(),
   refundLimit: vi.fn(),
   startUpload: vi.fn(),
   trashFile: vi.fn(),
   afterCallbacks: [] as (() => unknown)[],
-  db: { from: vi.fn() },
+  // The database the actions see: member statements (RLS) and service ones (media_uploads) share it.
+  h: { userId: null as string | null, db: null as unknown as FakeDb, serviceActors: [] as (string | null)[] },
 }));
 
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => db }));
-vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => db }));
+vi.mock("drizzle-orm", async (orig) => ({ ...(await orig()), ...(await import("@/tests/stubs/fake-tables")).predicates }));
+vi.mock("@/lib/db/member", async () => {
+  const { fakeMember } = await import("@/tests/stubs/fake-tables");
+  return { memberDb: async () => fakeMember(h.userId, h.db.tx) };
+});
+vi.mock("@/lib/db/service", () => ({
+  withService: async (actor: string | null, fn: (tx: unknown) => Promise<unknown>) => {
+    h.serviceActors.push(actor);
+    return fn(h.db.tx);
+  },
+}));
 vi.mock("@/lib/timeline/viewer", () => ({ getViewer }));
 vi.mock("@/lib/ratelimit", () => ({ checkLimitStrict, refundLimit, checkLimit: vi.fn(async () => ({ success: true })) }));
 vi.mock("@/lib/drive/client", () => ({
@@ -37,40 +48,14 @@ const MB = 1024 * 1024;
 const photo = { originalBytes: 10 * MB, originalMime: "image/jpeg", displayBytes: MB };
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
-type Call = { method: string; args: unknown[] };
-
-/** A chainable, awaitable query whose result is worked out from the calls made on it. */
-function query(table: string, resolve: (table: string, calls: Call[]) => unknown) {
-  const calls: Call[] = [];
-  const q: Record<string, unknown> = {};
-  for (const m of ["select", "gte", "lt", "eq", "in", "is", "order", "limit", "delete", "insert", "maybeSingle", "single"]) {
-    q[m] = (...args: unknown[]) => {
-      calls.push({ method: m, args });
-      return q;
-    };
-  }
-  q.then = (ok: (v: unknown) => unknown, bad: (e: unknown) => unknown) => Promise.resolve(resolve(table, calls)).then(ok, bad);
-  return { q, calls };
-}
-
-const queries: { table: string; calls: Call[] }[] = [];
-const has = (calls: Call[], method: string) => calls.some((c) => c.method === method);
-
-function useDb({ stale = [] as { id: string; drive_file_id: string | null; created_at: string }[], uploads = [] as object[] } = {}) {
-  db.from.mockImplementation((table: string) => {
-    const { q, calls } = query(table, (t, c) => {
-      if (t === "people") return { data: { id: PERSON, given_en: "Nadia", family_name_en: "Haddad" }, error: null };
-      if (t === "posts") return { data: { id: "post-1" }, error: null };
-      if (has(c, "insert")) return { data: { id: "upload-id" }, error: null };
-      if (has(c, "lt")) return { data: stale, error: null };
-      if (has(c, "delete")) return { data: null, error: null };
-      if (t === "media_uploads") return { data: uploads, error: null };
-      return { data: null, error: null };
-    });
-    queries.push({ table, calls });
-    return q;
+/** The tree has Nadia on it; media_uploads holds `uploads` (other members' stale ones included). */
+function useDb({ uploads = [] as Row[] } = {}) {
+  h.db = fakeDb({
+    people: [{ id: PERSON, given_en: "Nadia", family_name_en: "Haddad", given_ar: null, family_name_ar: null, deleted_at: null }],
+    media_uploads: uploads,
   });
 }
+const uploadIds = () => (h.db.tables.media_uploads ?? []).map((u) => u.id);
 
 const ok = { success: true, unavailable: false, remaining: 10, reset: 0 };
 const refused = { success: false, unavailable: false, remaining: 0, reset: 0 };
@@ -83,7 +68,8 @@ function limits(answers: Partial<Record<"upload" | "uploadBudget" | "uploadBudge
 beforeEach(() => {
   vi.clearAllMocks();
   afterCallbacks.length = 0;
-  queries.length = 0;
+  h.userId = ME;
+  h.serviceActors = [];
   getViewer.mockResolvedValue({ approved: true, userId: ME, name: "Nadia" });
   limits({});
   startUpload.mockResolvedValue("https://www.googleapis.com/upload/drive/v3/files?upload_id=x");
@@ -106,6 +92,27 @@ describe("startPhotoUploads: protecting the owner's Drive", () => {
     expect(checkLimitStrict).toHaveBeenCalledWith("uploadBudgetFamily", "family", 22);
     expect(startUpload).toHaveBeenCalledTimes(4);
     expect(refundLimit).not.toHaveBeenCalled();
+  });
+
+  it("records each upload as the member's own, through the service door with the member as actor", async () => {
+    useDb();
+    const res = await startPhotoUploads(PERSON, [photo]);
+    expect(res).toMatchObject({ success: true });
+    const rows = h.db.tables.media_uploads;
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.user_id === ME)).toBe(true);
+    expect(rows.map((r) => r.variant).sort()).toEqual(["display", "original"]);
+    expect(h.serviceActors).toEqual([ME, ME]);
+    if (res.success) expect(res.uploads).toEqual([{ original: rows.find((r) => r.variant === "original")!.id, display: rows.find((r) => r.variant === "display")!.id }]);
+  });
+
+  it("a database failure recording an upload gives our own message and both budgets back", async () => {
+    useDb();
+    h.db = fakeDb(h.db.tables, { fail: (t, op) => (t === "media_uploads" && op === "insert" ? new Error("Failed query: insert … params: secret") : null) });
+    const res = await startPhotoUploads(PERSON, [photo]);
+    expect(res).toEqual({ success: false, error: "Couldn't start the upload. Please try again." });
+    expect(refundLimit).toHaveBeenCalledWith("uploadBudget", ME, 11);
+    expect(refundLimit).toHaveBeenCalledWith("uploadBudgetFamily", "family", 11);
   });
 
   it("every upload costs at least one unit, however small", async () => {
@@ -142,43 +149,72 @@ describe("startPhotoUploads: protecting the owner's Drive", () => {
     expect(refundLimit).toHaveBeenCalledWith("uploadBudget", ME, 11);
     expect(refundLimit).toHaveBeenCalledWith("uploadBudgetFamily", "family", 11);
   });
+
+  it("refuses a person who isn't on the tree (deleted, or not visible to the member)", async () => {
+    useDb();
+    h.db.tables.people[0].deleted_at = ago(1000);
+    expect(await startPhotoUploads(PERSON, [photo])).toEqual({ success: false, error: "That person isn't on the tree." });
+    expect(startUpload).not.toHaveBeenCalled();
+  });
+
+  it("refuses a signed-out or unapproved member before touching anything", async () => {
+    useDb();
+    getViewer.mockResolvedValue({ approved: false, userId: ME, name: "Nadia" });
+    expect(await startPhotoUploads(PERSON, [photo])).toMatchObject({ success: false, error: expect.stringContaining("approved") });
+    h.userId = null;
+    expect(await startPhotoUploads(PERSON, [photo])).toMatchObject({ success: false, error: expect.stringContaining("approved") });
+    expect(checkLimitStrict).not.toHaveBeenCalled();
+  });
 });
 
 describe("abandoned uploads", () => {
   it("are binned oldest first in the background and forgotten", async () => {
     useDb({
-      stale: [
-        { id: "a", drive_file_id: "driveFileAAAAAA", created_at: ago(30 * 60 * 60 * 1000) },
-        { id: "b", drive_file_id: null, created_at: ago(30 * 60 * 60 * 1000) },
+      uploads: [
+        { id: "b", user_id: "someone", drive_file_id: null, created_at: ago(30 * 60 * 60 * 1000) },
+        { id: "a", user_id: "someone", drive_file_id: "driveFileAAAAAA", created_at: ago(40 * 60 * 60 * 1000) },
+        { id: "c", user_id: "someone", drive_file_id: "driveFileCCCCCC", created_at: ago(31 * 60 * 60 * 1000) },
+        { id: "fresh", user_id: "someone", drive_file_id: "driveFileFFFFFF", created_at: ago(60 * 1000) },
       ],
     });
     await startPhotoUploads(PERSON, [photo]);
     expect(afterCallbacks).toHaveLength(1);
+    h.serviceActors = [];
     await afterCallbacks[0]();
-    expect(trashFile).toHaveBeenCalledWith("driveFileAAAAAA");
-    const sweep = queries.find((q) => q.table === "media_uploads" && has(q.calls, "lt"));
-    expect(sweep?.calls.find((c) => c.method === "order")?.args).toEqual(["created_at"]);
-    const del = queries.find((q) => q.table === "media_uploads" && has(q.calls, "delete"));
-    expect(del?.calls.find((c) => c.method === "in")?.args).toEqual(["id", ["a", "b"]]);
+    // Oldest first; a fresh upload is left alone.
+    expect(trashFile.mock.calls.map((c) => c[0])).toEqual(["driveFileAAAAAA", "driveFileCCCCCC"]);
+    expect(uploadIds()).toContain("fresh");
+    expect(uploadIds().filter((id) => ["a", "b", "c"].includes(id as string))).toEqual([]);
+    // Housekeeping is not done for the member: no actor.
+    expect(h.serviceActors.every((a) => a === null)).toBe(true);
   });
 
   it("are kept for another try if Drive won't bin them, and given up on after a week", async () => {
     useDb({
-      stale: [
-        { id: "recent", drive_file_id: "driveFileAAAAAA", created_at: ago(30 * 60 * 60 * 1000) },
-        { id: "ancient", drive_file_id: "driveFileBBBBBB", created_at: ago(GIVE_UP_UPLOAD_MS + 1000) },
+      uploads: [
+        { id: "recent", user_id: "someone", drive_file_id: "driveFileAAAAAA", created_at: ago(30 * 60 * 60 * 1000) },
+        { id: "ancient", user_id: "someone", drive_file_id: "driveFileBBBBBB", created_at: ago(GIVE_UP_UPLOAD_MS + 1000) },
       ],
     });
     trashFile.mockResolvedValue(false);
     await startPhotoUploads(PERSON, [photo]);
     await afterCallbacks[0]();
-    const del = queries.find((q) => q.table === "media_uploads" && has(q.calls, "delete"));
-    expect(del?.calls.find((c) => c.method === "in")?.args).toEqual(["id", ["ancient"]]);
+    expect(uploadIds()).toContain("recent");
+    expect(uploadIds()).not.toContain("ancient");
+  });
+
+  it("a database error in the sweep is swallowed (it runs after the reply)", async () => {
+    useDb({ uploads: [{ id: "a", user_id: "someone", drive_file_id: "driveFileAAAAAA", created_at: ago(30 * 60 * 60 * 1000) }] });
+    await startPhotoUploads(PERSON, [photo]);
+    h.db = fakeDb(h.db.tables, { fail: (t, op) => (t === "media_uploads" && op === "select" ? new Error("connection lost") : null) });
+    await expect(afterCallbacks[0]()).resolves.toBeUndefined();
+    expect(trashFile).not.toHaveBeenCalled();
   });
 
   it("can't be posted once they're close to being binned", async () => {
     const row = (id: string, variant: string) => ({
       id,
+      user_id: ME,
       variant,
       mime: "image/jpeg",
       expected_bytes: MB,
@@ -188,5 +224,6 @@ describe("abandoned uploads", () => {
     useDb({ uploads: [row(UP_O, "original"), row(UP_D, "display")] });
     const res = await createPost({ personId: PERSON, photos: [{ original: UP_O, display: UP_D, width: 10, height: 10 }] });
     expect(res).toMatchObject({ success: false, error: expect.stringContaining("too long ago") });
+    expect(h.db.tables.posts ?? []).toEqual([]);
   });
 });
