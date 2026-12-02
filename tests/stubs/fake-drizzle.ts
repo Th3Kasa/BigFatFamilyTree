@@ -53,7 +53,12 @@ export type FakeDb = Record<string, Row[]>;
  * A transaction over `db` (table name -> rows). `defaults(table)` supplies
  * database defaults (ids, timestamps) for inserted rows.
  */
-export function fakeTx(db: FakeDb, defaults: (table: string) => Row = () => ({})) {
+export function fakeTx(
+  db: FakeDb,
+  defaults: (table: string) => Row = () => ({}),
+  /** Raw SQL (tx.execute): return rows, or throw to simulate a database error. */
+  execute: (query: unknown) => Row[] | Promise<Row[]> = () => [],
+) {
   const rows = (table: Table) => (db[tableName(table)] ??= []);
 
   const thenable = <T>(run: () => T) => ({
@@ -63,7 +68,7 @@ export function fakeTx(db: FakeDb, defaults: (table: string) => Row = () => ({})
   });
 
   return {
-    execute: async () => ({ rows: [] }),
+    execute: async (query: unknown) => ({ rows: await execute(query) }),
     select(fields?: Record<string, Column>) {
       return {
         from(table: Table) {

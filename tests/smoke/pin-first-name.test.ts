@@ -284,6 +284,14 @@ describe("join steps on the server", () => {
     expect(await checkFamilyPinForJoin("12345", "en")).toMatchObject({ ok: false, code: "family_pin_format" });
     const res = await checkFamilyPinForJoin("123456", "en");
     expect(res.ok && verifyJoinTicket(res.ticket, "123456", SECRET)).toBe(true);
+    // Signed with APP_HMAC_SECRET only: the pre-migration key does not verify it.
+    expect(res.ok && verifyJoinTicket(res.ticket, "123456", "legacy-secret")).toBe(false);
+  });
+
+  it("a ticket signed with the old (pre-migration) key is refused by the next steps", async () => {
+    const { checkJoinFirstName } = await import("@/lib/auth/pin-session");
+    const old = issueJoinTicket("123456", "legacy-secret");
+    expect(await checkJoinFirstName({ ticket: old, firstName: "Zed" }, "en")).toMatchObject({ ok: false, code: "join_expired" });
   });
 
   it("the family PIN step is capped at 10 tries per connection", async () => {

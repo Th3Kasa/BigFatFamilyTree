@@ -1,7 +1,7 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { withService } from "@/lib/db/service";
 import { user } from "@/lib/db/schema";
 import { hashPassword } from "@/lib/auth/password";
@@ -32,11 +32,11 @@ export async function ensureBootstrapUser(
     const password = bootstrapPasswordFor(email);
     const hash = password ? await hashPassword(password) : null;
     const userId = await withService(null, async (tx) => {
-      // An earlier attempt may have created the account already.
+      // An earlier attempt may have created the account already (emails are stored lower-case).
       const [existing] = await tx
         .select({ id: user.id })
         .from(user)
-        .where(sql`lower(${user.email}) = ${email}`)
+        .where(eq(user.email, email))
         .limit(1);
       const id = existing?.id ?? randomUUID();
       if (!existing) {

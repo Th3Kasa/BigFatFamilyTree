@@ -70,13 +70,13 @@ export type InviteResult =
   | { ok: false; reason: "exists"; profileId: string | null }
   | { ok: false; reason: "failed"; detail?: string };
 
-/** Is there already an account (or a profile) for this address? */
+/** Is there already an account (or a profile) for this address? Emails are stored lower-case (as Better Auth does). */
 async function existingProfileId(email: string): Promise<string | null> {
   const lower = email.toLowerCase();
   return withService(null, async (tx) => {
-    const [account] = await tx.select({ id: user.id }).from(user).where(sql`lower(${user.email}) = ${lower}`).limit(1);
+    const [account] = await tx.select({ id: user.id }).from(user).where(eq(user.email, lower)).limit(1);
     if (account) return account.id;
-    const [profile] = await tx.select({ id: profiles.id }).from(profiles).where(sql`lower(${profiles.email}) = ${lower}`).limit(1);
+    const [profile] = await tx.select({ id: profiles.id }).from(profiles).where(eq(profiles.email, lower)).limit(1);
     return profile?.id ?? null;
   });
 }
