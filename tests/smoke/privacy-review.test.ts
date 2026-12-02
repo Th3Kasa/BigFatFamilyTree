@@ -189,7 +189,10 @@ describe("bootstrap admin only creates the FIRST admin", () => {
   it("promotes only while there are zero admins", () => {
     expect(helper).toMatch(/\(await countAdmins\(tx\)\) !== 0\) return false/);
     expect(helper).toContain("pg_advisory_xact_lock");
-    expect(actions).toMatch(/\(await countAdmins\(svc\)\) !== 0\) return FAILED/);
+    // The action checks first (cheap early exit) and promotes only through the locked helper.
+    expect(actions).toMatch(/\(await countAdmins\(\)\) !== 0\) return FAILED/);
+    expect(actions).toMatch(/return \(await promoteIfNoAdmins\(userId\)\) \? \{ ok: true \} : FAILED/);
+    expect(actions).not.toMatch(/role: "admin"|update\(profiles\)/);
   });
   it("no longer upserts a role on every sign-in", () => {
     expect(authServer).not.toMatch(/role: "admin"/);
@@ -198,7 +201,13 @@ describe("bootstrap admin only creates the FIRST admin", () => {
   });
   it("every failure returns one identical generic result (no reason or details)", () => {
     expect(actions).not.toMatch(/reason:|details:|not_bootstrap|create_failed|Invalid password|allowlist/);
-    expect(actions.match(/return FAILED/g)!.length).toBeGreaterThan(5);
+    // Every early exit and the catch return the one FAILED constant...
+    expect(actions).toContain("const FAILED = { ok: false, error: BOOTSTRAP_FAILED } as const;");
+    expect(actions.match(/return FAILED;/g)!.length).toBeGreaterThanOrEqual(3);
+    // ...and no other failure shape is ever returned.
+    const failureReturns = actions.match(/return \{ ok: false[^}]*\}/g) ?? [];
+    expect(failureReturns).toEqual([]);
+    expect(actions).not.toMatch(/console\.error\([^)]*email/);
   });
 });
 

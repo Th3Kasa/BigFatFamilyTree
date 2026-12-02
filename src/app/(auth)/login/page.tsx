@@ -1,4 +1,6 @@
+import { cookies } from "next/headers";
 import { LoginClient } from "@/components/auth/LoginClient";
+import { UPGRADE_NOTICE_COOKIE } from "@/lib/auth/client";
 import { lookupRememberedDevice } from "@/lib/auth/pin-device-store";
 
 // Never cached or prerendered: what this page shows depends on the httpOnly
@@ -16,5 +18,7 @@ export default async function LoginPage() {
     // The database being unreachable must not break sign-in: show the full form.
     console.error("[login] device lookup failed:", e instanceof Error ? e.message : e);
   }
-  return <LoginClient member={member} staleDevice={staleDevice} />;
+  // One-time notice after the move to the new sign-in system, until dismissed.
+  const showUpgradeNotice = !(await cookies()).has(UPGRADE_NOTICE_COOKIE);
+  return <LoginClient member={member} staleDevice={staleDevice} showUpgradeNotice={showUpgradeNotice} />;
 }

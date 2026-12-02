@@ -8,6 +8,7 @@ import { account, profiles, user } from "@/lib/db/schema";
 import { errorMessage, pgError } from "@/lib/db/errors";
 import { getAuth, runAsPinSignIn } from "@/lib/auth/server";
 import { hashPassword, verifyStoredPassword } from "@/lib/auth/password";
+import { credentialOf, writeCredentialHash } from "@/lib/auth/credentials";
 import { derivePinPassword, memberEmail } from "@/lib/auth/pin-crypto";
 import { isDuplicateIdentityError } from "@/lib/auth/pin-validation";
 import type { PinCandidate } from "@/lib/auth/pin-resolve";
@@ -34,9 +35,6 @@ const legacyPassword = (userId: string, pin: string) => derivePinPassword(userId
 /** A scrypt hash nobody can match; the "no account" path verifies against it so it costs the same. */
 let dummyHash: Promise<string> | null = null;
 const dummy = () => (dummyHash ??= hashPassword(`no-account:${randomUUID()}`));
-
-const credentialOf = (userId: string) =>
-  and(eq(account.userId, userId), eq(account.providerId, "credential"), eq(account.accountId, userId));
 
 // ── reads ────────────────────────────────────────────────────────────────────
 
@@ -123,18 +121,8 @@ export async function checkPin(userId: string, pin: string): Promise<"current" |
 /** Store scrypt(new derivation of `pin`) as the account's password (creating the credential if missing). */
 export async function writePinPassword(userId: string, pin: string, tx?: Tx): Promise<void> {
   const hash = await hashPassword(newPassword(userId, pin));
-  const run = async (t: Tx) => {
-    const updated = await t
-      .update(account)
-      .set({ password: hash, updatedAt: new Date() })
-      .where(credentialOf(userId))
-      .returning({ id: account.id });
-    if (updated.length === 0) {
-      await t.insert(account).values({ id: randomUUID(), userId, accountId: userId, providerId: "credential", password: hash });
-    }
-  };
-  if (tx) await run(tx);
-  else await withService(userId, run);
+  if (tx) await writeCredentialHash(tx, userId, hash);
+  else await withService(userId, (t) => writeCredentialHash(t, userId, hash));
 }
 
 /**
