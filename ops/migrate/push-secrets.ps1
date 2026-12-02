@@ -22,8 +22,16 @@ foreach ($line in Get-Content $file) {
 $missing = $names | Where-Object { -not $values[$_] }
 if ($missing) { throw ("Fill these in .env.migration.local first: " + ($missing -join ", ")) }
 
-gh auth status *> $null
-if ($LASTEXITCODE -ne 0) { throw "GitHub CLI is not signed in. Run: gh auth login   (then run this script again)" }
+# Windows PowerShell turns a native command's stderr into a terminating error
+# under "Stop", so check sign-in with errors relaxed and read the exit code.
+$ErrorActionPreference = "Continue"
+gh auth status 2>&1 | Out-Null
+$signedIn = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = "Stop"
+if (-not $signedIn) {
+  Write-Host "GitHub CLI is not signed in. Run:  gh auth login   then run this script again." -ForegroundColor Yellow
+  exit 1
+}
 
 gh api --method PUT "repos/$repo/environments/$envName" --silent
 if ($LASTEXITCODE -ne 0) { throw "Could not create the '$envName' environment (exit $LASTEXITCODE)." }
