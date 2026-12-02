@@ -1,12 +1,14 @@
 import "server-only";
-import type { createClient } from "@/lib/supabase/server";
 import { signPhotoValues, signRowPhotos } from "./sign";
 
-type Client = Awaited<ReturnType<typeof createClient>>;
+// Photo links are plain /api/photo addresses now (lib/storage/sign.ts): no
+// storage client is needed to make them. The first argument is kept, and
+// ignored, so callers don't change while they move off Supabase.
+type Client = unknown;
 
 /**
- * A short-lived (1 hour) URL for one stored photo value (a bucket path or a
- * legacy public URL), or null. Prefer withSignedPhotos() when a page shows many.
+ * The link for one stored photo value (a bucket path or a legacy public
+ * URL), or null. Prefer withSignedPhotos() when a page shows many.
  */
 export async function getPhotoUrl(supabase: Client, value: string | null | undefined): Promise<string | null> {
   const v = (value ?? "").trim();
@@ -15,7 +17,7 @@ export async function getPhotoUrl(supabase: Client, value: string | null | undef
 }
 
 /**
- * Sign every photo for a page's rows with a single request, keeping the same
+ * Turn every photo for a page's rows into its link, keeping the same
  * `photo_url` field, so components receive a ready-to-render URL and need no
  * changes. Do this where the data is loaded (server pages and loaders).
  */

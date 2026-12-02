@@ -36,6 +36,20 @@ export type PhotoType = (typeof PHOTO_TYPES)[number];
 
 export const isPhotoType = (t: string): t is PhotoType => (PHOTO_TYPES as readonly string[]).includes(t);
 
+// Profile photos and audio live in Cloudflare R2 (lib/storage/r2.ts). These
+// are the limits the old Supabase buckets enforced (file_size_limit and
+// allowed_mime_types in supabase/migrations/2026051900001{1,2}_storage_*.sql);
+// the server now signs them into every upload URL.
+
+/** One profile photo (the `photos` bucket allowed 5 MB). */
+export const MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024;
+/** One audio file (the `audio` bucket allowed 50 MB). */
+export const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
+export const AUDIO_TYPES = ["audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/webm", "audio/aac"] as const;
+export type AudioType = (typeof AUDIO_TYPES)[number];
+/** How long an upload or download URL for R2 may live, in seconds (5 minutes at most). */
+export const MAX_STORAGE_URL_TTL_SECONDS = 300;
+
 /** "15 MB" */
 export const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 
