@@ -1,4 +1,5 @@
 import "server-only";
+import { unstable_rethrow } from "next/navigation";
 import { withUser, type Tx } from "@/lib/db/client";
 import { errorMessage } from "@/lib/db/errors";
 
@@ -13,12 +14,14 @@ import { errorMessage } from "@/lib/db/errors";
 
 /**
  * Run `read`; on any error log a short message (SQLSTATE + text, never bound
- * parameters) and return `fallback`. Never wrap redirect()/notFound() in it.
+ * parameters) and return `fallback`. Next.js control flow thrown inside
+ * (redirect(), notFound()) is passed through, not swallowed.
  */
 export async function softRead<T>(label: string, read: () => Promise<T>, fallback: T): Promise<T> {
   try {
     return await read();
   } catch (e) {
+    unstable_rethrow(e);
     console.error(`[${label}] read failed:`, errorMessage(e));
     return fallback;
   }
