@@ -92,16 +92,17 @@ describe("src/app/page.tsx stays free of family data for guests", () => {
   const landing = readFileSync(path.resolve(__dirname, "../../src/components/landing/Landing.tsx"), "utf8");
 
   it("does not use the service-role client at all", () => {
-    expect(src).not.toMatch(/createServiceClient|supabase\/service/);
+    expect(src).not.toMatch(/createServiceClient|supabase\/service|withService|lib\/db\/service/);
   });
   it("returns the landing page before any people/relationships query", () => {
     const landingAt = src.indexOf("<Landing");
-    const firstQuery = src.search(/\.from\(["']people["']\)/);
+    // supabase-js `.from("people")` or Drizzle `.from(people)` / `.from(peopleTable)`.
+    const firstQuery = src.search(/\.from\(["']?people(Table)?["']?\)/);
     expect(landingAt).toBeGreaterThan(-1);
     expect(firstQuery).toBeGreaterThan(landingAt);
   });
   it("the landing component imports no data layer", () => {
-    expect(landing).not.toMatch(/supabase|from\(["']|createClient/);
+    expect(landing).not.toMatch(/supabase|from\(["']|createClient|lib\/db|drizzle-orm|withUser|withService/);
   });
 });
 

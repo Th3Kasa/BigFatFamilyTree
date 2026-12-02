@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { Network, UserPlus } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { and, asc, count as countRows, eq, isNull } from "drizzle-orm";
+import { events as eventsTable, people as peopleTable, profiles, relationships as relationshipsTable } from "@/lib/db/schema";
+import { firstOrNull, memberRead } from "@/lib/data/read";
+import { relationshipColumns, treeColumns } from "@/lib/data/people";
 import { getSessionUser } from "@/lib/auth/session";
 import { redirect } from "next/navigation";
 import { getLang, type Lang } from "@/lib/lang/server";
@@ -14,7 +17,6 @@ import { handleFirstVisit } from "@/lib/members/onboarding";
 import { withSignedPhotos } from "@/lib/storage/photos";
 import { fetchBirthOrders, withBirthOrder } from "@/lib/people/birth-order";
 import { countGenerations } from "@/lib/people/stats";
-import { TREE_COLUMNS } from "@/lib/people/tree-columns";
 import type { PersonInput, RelationshipInput } from "@/lib/graph/transform";
 
 type SearchParams = Promise<{
@@ -81,7 +83,7 @@ function TreeHeader({ title, subtitle }: { title: string; subtitle: string }) {
 }
 
 export default async function HomePage({ searchParams }: { searchParams: SearchParams }) {
-  const [supabase, lang, params] = await Promise.all([createClient(), getLang(), searchParams]);
+  const [lang, params] = await Promise.all([getLang(), searchParams]);
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
 
   const user = await getSessionUser();
@@ -95,17 +97,35 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
 
   // First visit after approval: send a linked member to the tour once (and
   // stamp profiles.onboarded_at when they arrive there).
-  await handleFirstVisit(supabase, user.id, params);
+  // It may redirect() to the tour: memberRead passes that through.
+  await memberRead(user.id, "home:first-visit", (tx, me) => handleFirstVisit(tx, me, params), undefined);
 
-  const [{ data: peopleRows }, { data: relationships }, { count: storyCount }, { data: profile }, birthOrders] = await Promise.all([
-    supabase.from("people").select(TREE_COLUMNS).is("deleted_at", null).order("given_en"),
-    supabase.from("relationships").select("id, person_a_id, person_b_id, type, status, order_index"),
-    supabase.from("events").select("id", { count: "exact", head: true }).eq("type", "notable_story"),
-    supabase.from("profiles").select("role").eq("id", user.id).single(),
-    fetchBirthOrders(supabase),
+  // Each read as the member (RLS decides), in its own transaction, in parallel.
+  const uid = user.id;
+  const [peopleRows, relationships, storyCount, profile, birthOrders] = await Promise.all([
+    memberRead(
+      uid,
+      "home:people",
+      (tx) => tx.select(treeColumns).from(peopleTable).where(isNull(peopleTable.deleted_at)).orderBy(asc(peopleTable.given_en)),
+      null,
+    ),
+    memberRead(uid, "home:relationships", (tx) => tx.select(relationshipColumns).from(relationshipsTable), null),
+    memberRead(
+      uid,
+      "home:stories",
+      async (tx) => (await tx.select({ n: countRows() }).from(eventsTable).where(eq(eventsTable.type, "notable_story")))[0]?.n ?? 0,
+      null,
+    ),
+    memberRead(
+      uid,
+      "home:role",
+      async (tx, me) => firstOrNull(await tx.select({ role: profiles.role }).from(profiles).where(eq(profiles.id, me)).limit(2)),
+      null,
+    ),
+    memberRead(uid, "home:birth-order", (tx) => fetchBirthOrders(tx), new Map<string, number>()),
   ]);
   // Photos live in a private bucket: sign them here so the canvas gets ready-to-use URLs.
-  const people = peopleRows ? withBirthOrder(await withSignedPhotos(supabase, peopleRows), birthOrders) : peopleRows;
+  const people = peopleRows ? withBirthOrder(await withSignedPhotos(null, peopleRows), birthOrders) : peopleRows;
   const role = (profile as { role?: string | null } | null)?.role;
   const canEdit = role === "admin" || role === "editor";
 
