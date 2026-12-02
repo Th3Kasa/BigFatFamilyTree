@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
-import type { User } from "@supabase/supabase-js";
+import type { AccountUser as User } from "@/lib/auth/account-user";
 import { ExportTreeButton } from "@/components/shell/ExportTreeButton";
 import { UserMenu } from "@/components/shell/UserMenu";
 import { LanguageToggle } from "@/components/shell/LanguageToggle";

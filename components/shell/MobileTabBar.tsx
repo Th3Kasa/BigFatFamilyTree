@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Network, Plus, Search, Waypoints } from "lucide-react";
-import type { User } from "@supabase/supabase-js";
+import type { AccountUser as User } from "@/lib/auth/account-user";
 import { cn } from "@/lib/utils";
 import { shell, useShell } from "@/lib/client/shell-store";
 import { UserMenu } from "@/components/shell/UserMenu";

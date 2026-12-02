@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { withSignedPhotos } from "@/lib/storage/photos";
 import type { CurrentPerson } from "./types";
 
@@ -42,9 +43,7 @@ export async function fetchCurrentPerson(
  */
 export const getCurrentPerson = cache(async (): Promise<CurrentPerson | null> => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user) return null;
   return fetchCurrentPerson(supabase, user.id);
 });

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 type Result = { data: unknown; error: { message: string } | null };
 
-const getUser = vi.fn();
+const getSessionUser = vi.fn();
 let profile: Result;
 let me: Result;
 let everyone: Result;
@@ -21,8 +21,9 @@ const from = vi.fn((table: string) => {
 });
 
 vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({ auth: { getUser }, from }),
+  createClient: async () => ({ from }),
 }));
+vi.mock("@/lib/auth/session", () => ({ getSessionUser: () => getSessionUser() }));
 vi.mock("@/lib/people/birth-order", () => ({
   fetchBirthOrders: async () => new Map(),
   withBirthOrder: <T,>(rows: T[]) => rows,
@@ -36,7 +37,7 @@ const treeWasRead = () => from.mock.calls.some(([t]) => t === "relationships");
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
-  getUser.mockResolvedValue({ data: { user: { id: "u1" } } });
+  getSessionUser.mockResolvedValue({ id: "u1", email: "u1@example.com" });
   profile = { data: { person_id: "p1" }, error: null };
   me = { data: { id: "p1" }, error: null };
   everyone = { data: [{ id: "p1" }], error: null };
@@ -45,7 +46,7 @@ beforeEach(() => {
 
 describe("loadTreeForExport", () => {
   test("no session: nothing, not even a query", async () => {
-    getUser.mockResolvedValue({ data: { user: null } });
+    getSessionUser.mockResolvedValue(null);
     expect(await loadTreeForExport()).toEqual({ ok: false, reason: "failed" });
     expect(from).not.toHaveBeenCalled();
   });

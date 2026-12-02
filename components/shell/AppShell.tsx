@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import type { User } from "@supabase/supabase-js";
+import type { AccountUser as User } from "@/lib/auth/account-user";
 import { TopBar } from "@/components/shell/TopBar";
 import { SideNav } from "@/components/shell/SideNav";
 import { MobileTabBar } from "@/components/shell/MobileTabBar";

@@ -56,7 +56,7 @@ export function canSetUpPin(input: {
 
 // ── session freshness ───────────────────────────────────────────────────────
 
-/** Is an ISO timestamp (auth.users.last_sign_in_at) no older than `maxAgeMs`? Unknown or future-dated times are not fresh. */
+/** Is an ISO timestamp (the current session's start) no older than `maxAgeMs`? Unknown or future-dated times are not fresh. */
 export function isFreshSignIn(lastSignInAt: string | null | undefined, now: number, maxAgeMs: number): boolean {
   if (!lastSignInAt) return false;
   const t = Date.parse(lastSignInAt);
@@ -65,28 +65,27 @@ export function isFreshSignIn(lastSignInAt: string | null | undefined, now: numb
   return age >= 0 && age <= maxAgeMs;
 }
 
-export type AmrEntry = { method?: string; timestamp?: number };
+/** How the current session was started (session.auth_method + session.created_at, lib/auth/session.ts). */
+export type SessionStart = { authMethod: string | null | undefined; createdAt: Date | string | null | undefined };
 
-const EMAIL_LINK_METHODS: ReadonlySet<string> = new Set(["otp", "magiclink", "recovery"]);
+/** Session start methods that prove control of the account's email (lib/auth/server.ts authMethodFor). */
+const EMAIL_LINK_METHODS: ReadonlySet<string> = new Set(["magic_link"]);
 
 /**
- * Did this session start with an email link (magic link or password-reset link)
- * within the window? `amr` is the JWT's authentication-methods claim; timestamps
- * are in seconds. A PIN sign-in is a "password" method and never counts, so a
- * stranger holding a just-unlocked phone cannot skip the old PIN.
+ * Was this session started by an email sign-in link within the window? A PIN
+ * or password sign-in never counts, so a stranger holding a just-unlocked
+ * phone cannot skip the old PIN. Unknown or future-dated starts are not recent.
  */
 export function hasRecentEmailLinkSignIn(
-  amr: readonly AmrEntry[] | null | undefined,
+  session: SessionStart | null | undefined,
   now: number,
   windowMs: number,
 ): boolean {
-  if (!Array.isArray(amr)) return false;
-  return amr.some((a) => {
-    if (!a || typeof a.method !== "string" || !EMAIL_LINK_METHODS.has(a.method)) return false;
-    if (typeof a.timestamp !== "number") return false;
-    const age = now - a.timestamp * 1000;
-    return age >= 0 && age <= windowMs;
-  });
+  if (!session || typeof session.authMethod !== "string" || !EMAIL_LINK_METHODS.has(session.authMethod)) return false;
+  const started = session.createdAt instanceof Date ? session.createdAt.getTime() : Date.parse(String(session.createdAt ?? ""));
+  if (!Number.isFinite(started)) return false;
+  const age = now - started;
+  return age >= 0 && age <= windowMs;
 }
 
 // ── form / input ────────────────────────────────────────────────────────────

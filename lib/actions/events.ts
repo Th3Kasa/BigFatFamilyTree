@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { eventSchema } from "@/lib/validation/events";
 import type { ActionState } from "@/lib/actions/people";
 import { OUT_OF_SCOPE, writeErrorMessage } from "@/lib/people/write-errors";
@@ -32,7 +33,7 @@ export async function createEvent(
   }
 
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user) return { success: false, error: "Not signed in." };
 
   const { data, error } = await supabase

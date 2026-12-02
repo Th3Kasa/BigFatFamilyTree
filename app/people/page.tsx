@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { UserPlus, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { getLang } from "@/lib/lang/server";
 import { cn, getDisplayName } from "@/lib/utils";
 import { PeopleDirectory } from "@/components/people/PeopleDirectory";
@@ -24,7 +25,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Searc
   const sort = sp.sort === "recent" ? "recent" : "az";
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   const [{ data: rows }, { data: profile }] = await Promise.all([
     supabase
       .from("people")

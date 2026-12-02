@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { getLang } from "@/lib/lang/server";
 import { loadWelcomeData } from "@/lib/members/welcome-data";
 import { WelcomeFlow } from "@/components/members/WelcomeFlow";
@@ -14,9 +15,7 @@ export const dynamic = "force-dynamic";
 
 export default async function WelcomePage() {
   const [supabase, lang] = await Promise.all([createClient(), getLang()]);
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user) redirect("/login?next=/welcome");
 
   const data = await loadWelcomeData(supabase, user);
