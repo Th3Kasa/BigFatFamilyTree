@@ -84,7 +84,7 @@ export const relativeSuggestionStatus = pgEnum("relative_suggestion_status", [
 
 // ── Better Auth (public."user", session, account, verification) ─────────────
 // uuid ids (auth.ts generates them with crypto.randomUUID()); imported users keep
-// their Supabase ids. app_user has NO privileges on these four tables.
+// their Supabase ids. The authenticated/anon roles have NO privileges on these four tables.
 
 export const user = pgTable("user", {
   id: uuid("id").primaryKey(),
@@ -94,6 +94,9 @@ export const user = pgTable("user", {
   image: text("image"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  // Not a Better Auth field: the last sign-in carried over from Supabase, shown
+  // to admins by admin_member_auth_status() together with the newest session.
+  lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true, mode: "date" }),
 });
 
 export const session = pgTable(
