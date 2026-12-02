@@ -1,0 +1,55 @@
+name: DB restore test (R2 -> Neon branch)
+
+# Proves the backups are usable: downloads the newest nightly dump from R2,
+# restores it into a THROWAWAY Neon branch (secret NEON_RESTORE_URL, wiped
+# first) and runs the same verification as the migration (policies, grants,
+# roles, user/credential counts). Run it monthly and after any schema change.
+# Never touches production.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "43 18 1 * *" # monthly, 1st, 05:43 Sydney
+  push:
+    branches: [ops/db-restore-test]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-restore-test
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: db-backup
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Download newest backup and restore it
+        env:
+          RESTORE_TARGET_URL: ${{ secrets.NEON_RESTORE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BACKUP_BUCKET: ${{ secrets.R2_BACKUP_BUCKET }}
+        run: |
+          set -euo pipefail
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+          node ops/backup/download-latest.mjs "$WORK/latest.dump"
+          bash ops/backup/restore.sh "$WORK/latest.dump" --reset

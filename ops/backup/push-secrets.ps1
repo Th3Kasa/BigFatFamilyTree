@@ -6,7 +6,8 @@
 #   powershell -ExecutionPolicy Bypass -File ops/backup/push-secrets.ps1 -Target prod
 #
 # NEON_BACKUP_URL comes from .env.neon.<Target>.local (app_backup role, direct
-# connection, written by ops/migrate/set-role-passwords.mjs). The R2 values come
+# connection, written by ops/migrate/set-role-passwords.mjs). The R2 values and
+# NEON_RESTORE_URL (a throwaway Neon branch used only by the restore test) come
 # from .env.migration.local; the backup bucket is bfft-backups.
 param([Parameter(Mandatory = $true)][ValidateSet("rehearsal", "prod")][string]$Target)
 $ErrorActionPreference = "Stop"
@@ -31,6 +32,7 @@ $values = [ordered]@{
   R2_ACCESS_KEY_ID     = $mig["R2_ACCESS_KEY_ID"]
   R2_SECRET_ACCESS_KEY = $mig["R2_SECRET_ACCESS_KEY"]
   R2_BACKUP_BUCKET     = "bfft-backups"
+  NEON_RESTORE_URL     = $mig["NEON_RESTORE_URL"]
 }
 $missing = $values.Keys | Where-Object { -not $values[$_] }
 if ($missing) { throw ("Missing values: " + ($missing -join ", ")) }
