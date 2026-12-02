@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
+import { and, eq, or } from "drizzle-orm";
+import { memberDb, type MemberDb } from "@/lib/db/member";
+import { relationships } from "@/lib/db/schema";
 import type { ActionState } from "@/lib/actions/people";
 import { OUT_OF_SCOPE, writeErrorMessage } from "@/lib/people/write-errors";
 
@@ -11,6 +13,31 @@ const VALID_TYPES = ["spouse", "adopted_by", "raised_by", "godparent"] as const;
 const VALID_STATUSES = ["current", "divorced", "widowed"] as const;
 type RelType = (typeof VALID_TYPES)[number];
 type RelStatus = (typeof VALID_STATUSES)[number];
+
+/** `.maybeSingle()` as PostgREST answered it: the row when exactly one matched, otherwise null. */
+const onlyRow = <T>(rows: T[] | null): T | null => (rows && rows.length === 1 ? rows[0] : null);
+
+/** A relationship of this type between the two people, stored in either direction. */
+const between = (type: RelType, x: string, y: string) =>
+  and(
+    eq(relationships.type, type),
+    or(
+      and(eq(relationships.person_a_id, x), eq(relationships.person_b_id, y)),
+      and(eq(relationships.person_a_id, y), eq(relationships.person_b_id, x)),
+    ),
+  );
+
+/** Both parties of a relationship, read before it changes so both profiles are refreshed. */
+async function parties(db: MemberDb, relationshipId: string) {
+  const { data } = await db.run((tx) =>
+    tx
+      .select({ person_a_id: relationships.person_a_id, person_b_id: relationships.person_b_id })
+      .from(relationships)
+      .where(eq(relationships.id, relationshipId))
+      .limit(1),
+  );
+  return data?.[0] ?? null;
+}
 
 export async function createRelationship(
   personId: string,
@@ -36,65 +63,64 @@ export async function createRelationship(
     return { success: false, error: "Invalid relationship status." };
   }
 
-  const supabase = await createClient();
+  const db = await memberDb();
 
   // Idempotency: return success if the relationship already exists (either direction).
-  const { data: dup } = await supabase
-    .from("relationships")
-    .select("id")
-    .eq("type", type as RelType)
-    .or(
-      `and(person_a_id.eq.${personId},person_b_id.eq.${otherPersonId}),and(person_a_id.eq.${otherPersonId},person_b_id.eq.${personId})`,
-    )
-    .maybeSingle();
+  const { data: dupRows } = await db.run((tx) =>
+    tx
+      .select({ id: relationships.id })
+      .from(relationships)
+      .where(between(type as RelType, personId, otherPersonId))
+      .limit(2),
+  );
+  const dup = onlyRow(dupRows);
   if (dup) {
     revalidatePath("/");
     revalidatePath(`/person/${personId}`);
     revalidatePath(`/person/${otherPersonId}`);
-    return { success: true, id: (dup as { id: string }).id };
+    return { success: true, id: dup.id };
   }
 
-  const { data, error } = await supabase.from("relationships").insert({
-    person_a_id: personId,
-    person_b_id: otherPersonId,
-    type: type as RelType,
-    status: status as RelStatus,
-  }).select("id").single();
+  const { data, error } = await db.run((tx) =>
+    tx
+      .insert(relationships)
+      .values({
+        person_a_id: personId,
+        person_b_id: otherPersonId,
+        type: type as RelType,
+        status: status as RelStatus,
+      })
+      .returning({ id: relationships.id }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
 
   revalidatePath("/");
   revalidatePath(`/person/${personId}`);
   revalidatePath(`/person/${otherPersonId}`);
-  return { success: true, id: data.id };
+  return { success: true, id: data[0].id };
 }
 
 export async function deleteRelationship(
   relationshipId: string,
   personId: string,
 ): Promise<ActionState> {
-  const supabase = await createClient();
+  const db = await memberDb();
 
   // Fetch both parties before deleting so we can revalidate both profiles.
-  const { data: rel } = await supabase
-    .from("relationships")
-    .select("person_a_id, person_b_id")
-    .eq("id", relationshipId)
-    .maybeSingle();
+  const rel = await parties(db, relationshipId);
 
-  const { data: removed, error } = await supabase
-    .from("relationships")
-    .delete()
-    .eq("id", relationshipId)
-    .select("id");
+  const { data: removed, error } = await db.run((tx) =>
+    tx.delete(relationships).where(eq(relationships.id, relationshipId)).returning({ id: relationships.id }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
   if (!removed || removed.length === 0) return { success: false, error: OUT_OF_SCOPE };
 
   revalidatePath("/");
   if (rel) {
-    revalidatePath(`/person/${(rel as { person_a_id: string }).person_a_id}`);
-    revalidatePath(`/person/${(rel as { person_b_id: string }).person_b_id}`);
+    revalidatePath(`/person/${rel.person_a_id}`);
+    revalidatePath(`/person/${rel.person_b_id}`);
   } else {
     revalidatePath(`/person/${personId}`);
   }
@@ -109,27 +135,21 @@ export async function updateRelationshipStatus(
     return { success: false, error: "Invalid status." };
   }
 
-  const supabase = await createClient();
+  const db = await memberDb();
 
-  const { data: rel } = await supabase
-    .from("relationships")
-    .select("person_a_id, person_b_id")
-    .eq("id", relationshipId)
-    .maybeSingle();
+  const rel = await parties(db, relationshipId);
 
-  const { data: changed, error } = await supabase
-    .from("relationships")
-    .update({ status })
-    .eq("id", relationshipId)
-    .select("id");
+  const { data: changed, error } = await db.run((tx) =>
+    tx.update(relationships).set({ status }).where(eq(relationships.id, relationshipId)).returning({ id: relationships.id }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
   if (!changed || changed.length === 0) return { success: false, error: OUT_OF_SCOPE };
 
   revalidatePath("/");
   if (rel) {
-    revalidatePath(`/person/${(rel as { person_a_id: string }).person_a_id}`);
-    revalidatePath(`/person/${(rel as { person_b_id: string }).person_b_id}`);
+    revalidatePath(`/person/${rel.person_a_id}`);
+    revalidatePath(`/person/${rel.person_b_id}`);
   }
   return { success: true };
 }

@@ -3,10 +3,64 @@
 import { revalidatePath } from "next/cache";
 import { normalizePhotoValue } from "@/lib/storage/photo-path";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { memberDb, type MemberDb } from "@/lib/db/member";
+import { people, relationships } from "@/lib/db/schema";
 import { personSchema } from "@/lib/validation/people";
 import { generateSlug } from "@/lib/utils/slug";
 import { OUT_OF_SCOPE, writeErrorMessage } from "@/lib/people/write-errors";
+
+// Every statement runs as the signed-in member (memberDb: RLS and the scope
+// guards apply exactly as with their Supabase session), each in its own
+// transaction like each PostgREST request was, so a later failure never undoes
+// an earlier write the messages below already report on.
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type PersonUpdate = Partial<typeof people.$inferInsert>;
+type ParentSlot = "father_id" | "mother_id";
+
+/** `{ father_id: id }` or `{ mother_id: id }`. */
+const parentLink = (field: ParentSlot, id: string | null): PersonUpdate =>
+  field === "father_id" ? { father_id: id } : { mother_id: id };
+
+/** `.maybeSingle()` as PostgREST answered it: the row when exactly one matched, otherwise null. */
+const onlyRow = <T>(rows: T[] | null): T | null => (rows && rows.length === 1 ? rows[0] : null);
+
+/** One person's parent links and slug (null when not visible to the member, or on an error). */
+async function readParents(db: MemberDb, id: string) {
+  const { data } = await db.run((tx) =>
+    tx
+      .select({ father_id: people.father_id, mother_id: people.mother_id, slug: people.slug })
+      .from(people)
+      .where(eq(people.id, id))
+      .limit(1),
+  );
+  return data?.[0] ?? null;
+}
+
+/** A person's gender (null when not visible to the member, or on an error). */
+async function readGender(db: MemberDb, id: string) {
+  const { data } = await db.run((tx) => tx.select({ gender: people.gender }).from(people).where(eq(people.id, id)).limit(1));
+  return data?.[0] ?? null;
+}
+
+/** A person's slug row (null when not visible to the member, or on an error). */
+async function readSlug(db: MemberDb, id: string) {
+  const { data } = await db.run((tx) => tx.select({ slug: people.slug }).from(people).where(eq(people.id, id)).limit(1));
+  return data?.[0] ?? null;
+}
+
+/** Set one parent slot on a living (not deleted) person; returns the ids RLS let through. */
+function setParent(db: MemberDb, childId: string, field: ParentSlot, parentId: string) {
+  return db.run((tx) =>
+    tx
+      .update(people)
+      .set(parentLink(field, parentId))
+      .where(and(eq(people.id, childId), isNull(people.deleted_at)))
+      .returning({ id: people.id }),
+  );
+}
 
 export type ActionState = {
   success: boolean;
@@ -25,7 +79,7 @@ function parseFormData(formData: FormData): Record<string, string | null> {
 }
 
 async function uniqueSlug(
-  supabase: Awaited<ReturnType<typeof createClient>>,
+  db: MemberDb,
   base: string,
   excludeId?: string,
 ): Promise<string> {
@@ -33,10 +87,16 @@ async function uniqueSlug(
   let candidate = safeBase;
   let n = 2;
   while (n < 200) {
-    let q = supabase.from("people").select("id").eq("slug", candidate);
-    if (excludeId) q = q.neq("id", excludeId);
-    const { data } = await q.maybeSingle();
-    if (!data) return candidate;
+    const slug = candidate;
+    // people.slug is unique (people_slug_key), so at most one row matches.
+    const { data } = await db.run((tx) =>
+      tx
+        .select({ id: people.id })
+        .from(people)
+        .where(excludeId ? and(eq(people.slug, slug), ne(people.id, excludeId)) : eq(people.slug, slug))
+        .limit(1),
+    );
+    if (!data?.[0]) return candidate;
     candidate = `${safeBase}-${n++}`;
   }
   return Math.random().toString(36).slice(2, 10);
@@ -63,26 +123,27 @@ export async function createPerson(
     return { success: false, fieldErrors };
   }
 
-  const supabase = await createClient();
+  const db = await memberDb();
   const baseSlug = generateSlug(parsed.data.given_en, parsed.data.family_name_en, parsed.data.given_ar);
-  const slug = await uniqueSlug(supabase, baseSlug);
+  const slug = await uniqueSlug(db, baseSlug);
 
-  const { data, error } = await supabase
-    .from("people")
-    .insert({ ...parsed.data, slug })
-    .select("id, slug")
-    .single();
+  const { data: inserted, error } = await db.run((tx) =>
+    tx.insert(people).values({ ...parsed.data, slug }).returning({ id: people.id, slug: people.slug }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
+  const data = inserted[0];
 
   const spouseId = raw.spouse_id;
   if (spouseId && UUID_RE.test(spouseId)) {
-    const { error: relErr } = await supabase.from("relationships").insert({
-      person_a_id: data.id,
-      person_b_id: spouseId,
-      type: "spouse",
-      status: "current",
-    });
+    const { error: relErr } = await db.run((tx) =>
+      tx.insert(relationships).values({
+        person_a_id: data.id,
+        person_b_id: spouseId,
+        type: "spouse",
+        status: "current",
+      }),
+    );
     // Person is already committed; if link fails, redirect anyway — user can re-link from the family panel.
     if (relErr) {
       revalidatePath("/");
@@ -116,15 +177,11 @@ export async function updatePerson(
     return { success: false, fieldErrors };
   }
 
-  const supabase = await createClient();
+  const db = await memberDb();
 
   // Keep existing slug — don't regenerate on edit
-  const { data: existing } = await supabase
-    .from("people")
-    .select("slug")
-    .eq("id", id)
-    .maybeSingle();
-  const existingSlug = (existing as { slug?: string | null } | null)?.slug ?? null;
+  const existing = await readSlug(db, id);
+  const existingSlug = existing?.slug ?? null;
 
   // Build update payload excluding undefined keys (so optional fields aren't nulled out)
   const raw2 = parseFormData(formData);
@@ -136,12 +193,13 @@ export async function updatePerson(
     payload[k] = v;
   }
 
-  const { data: updated, error } = await supabase
-    .from("people")
-    .update(payload)
-    .eq("id", id)
-    .is("deleted_at", null)
-    .select("id");
+  const { data: updated, error } = await db.run((tx) =>
+    tx
+      .update(people)
+      .set(payload as PersonUpdate)
+      .where(and(eq(people.id, id), isNull(people.deleted_at)))
+      .returning({ id: people.id }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
   // RLS skips rows outside the editor's close family without an error.
@@ -155,7 +213,6 @@ export async function updatePerson(
 // ── createPersonQuick ─────────────────────────────────────────────────────────
 // Like createPerson but no redirect — stays on canvas. Optionally wires
 // spouse relationship or parent-child link based on hidden form fields.
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function createPersonQuick(
   _prev: ActionState,
@@ -177,19 +234,15 @@ export async function createPersonQuick(
     return { success: false, fieldErrors };
   }
 
-  const supabase = await createClient();
+  const db = await memberDb();
 
   // Pre-flight: check child slot isn't already occupied before creating the person.
   const childId = raw.child_id;
   if (childId && UUID_RE.test(childId)) {
     const field = parsed.data.gender === "f" ? "mother_id" : "father_id";
-    const { data: existingChild } = await supabase
-      .from("people")
-      .select("father_id, mother_id")
-      .eq("id", childId)
-      .maybeSingle();
+    const existingChild = await readParents(db, childId);
     if (existingChild) {
-      const occupiedId = (existingChild as Record<string, string | null>)[field];
+      const occupiedId = existingChild[field];
       if (occupiedId) {
         const role = field === "father_id" ? "father" : "mother";
         return { success: false, error: `This person already has a ${role}. Unlink the existing one first.` };
@@ -198,37 +251,32 @@ export async function createPersonQuick(
   }
 
   const baseSlug = generateSlug(parsed.data.given_en, parsed.data.family_name_en, parsed.data.given_ar);
-  const slug = await uniqueSlug(supabase, baseSlug);
+  const slug = await uniqueSlug(db, baseSlug);
 
-  const { data, error } = await supabase
-    .from("people")
-    .insert({ ...parsed.data, slug })
-    .select("id")
-    .single();
+  const { data, error } = await db.run((tx) =>
+    tx.insert(people).values({ ...parsed.data, slug }).returning({ id: people.id }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
 
-  const newId = data.id;
+  const newId = data[0].id;
 
   const spouseId = raw.spouse_id;
   if (spouseId && UUID_RE.test(spouseId)) {
-    const { error: relErr } = await supabase.from("relationships").insert({
-      person_a_id: newId,
-      person_b_id: spouseId,
-      type: "spouse",
-      status: "current",
-    });
+    const { error: relErr } = await db.run((tx) =>
+      tx.insert(relationships).values({
+        person_a_id: newId,
+        person_b_id: spouseId,
+        type: "spouse",
+        status: "current",
+      }),
+    );
     if (relErr) return { success: false, error: `Person added, but not linked as a partner: ${writeErrorMessage(relErr)}` };
   }
 
   if (childId && UUID_RE.test(childId)) {
     const field = parsed.data.gender === "f" ? "mother_id" : "father_id";
-    const { data: linked, error: childErr } = await supabase
-      .from("people")
-      .update({ [field]: newId })
-      .eq("id", childId)
-      .is("deleted_at", null)
-      .select("id");
+    const { data: linked, error: childErr } = await setParent(db, childId, field, newId);
     if (childErr) return { success: false, error: `Person added, but not linked as a parent: ${writeErrorMessage(childErr)}` };
     if (!linked || linked.length === 0) return { success: false, error: `Person added, but not linked as a parent: ${OUT_OF_SCOPE}` };
   }
@@ -243,36 +291,22 @@ export async function createPersonQuick(
 // Links an existing person as a parent (the family panel's "Already in the tree").
 export async function linkParentChild(parentId: string, childId: string): Promise<ActionState> {
   if (parentId === childId) return { success: false, error: "A person cannot be their own parent." };
-  const supabase = await createClient();
+  const db = await memberDb();
 
-  const { data: parent } = await supabase
-    .from("people")
-    .select("gender")
-    .eq("id", parentId)
-    .maybeSingle();
+  const parent = await readGender(db, parentId);
 
   if (!parent) return { success: false, error: "Parent not found." };
 
-  const field = parent.gender === "f" ? "mother_id" : "father_id";
+  const field: ParentSlot = parent.gender === "f" ? "mother_id" : "father_id";
 
   // Guard: don't silently overwrite an existing parent link
-  const { data: child } = await supabase
-    .from("people")
-    .select("father_id, mother_id, slug")
-    .eq("id", childId)
-    .maybeSingle();
-  const ch = child as { father_id: string | null; mother_id: string | null; slug: string | null } | null;
-  if (ch && ch[field as "father_id" | "mother_id"] && ch[field as "father_id" | "mother_id"] !== parentId) {
+  const ch = await readParents(db, childId);
+  if (ch && ch[field] && ch[field] !== parentId) {
     const role = field === "father_id" ? "father" : "mother";
     return { success: false, error: `This person already has a ${role}. Unlink the existing one first.` };
   }
 
-  const { data: linked, error } = await supabase
-    .from("people")
-    .update({ [field]: parentId })
-    .eq("id", childId)
-    .is("deleted_at", null)
-    .select("id");
+  const { data: linked, error } = await setParent(db, childId, field, parentId);
 
   if (error) return { success: false, error: writeErrorMessage(error) };
   if (!linked || linked.length === 0) return { success: false, error: OUT_OF_SCOPE };
@@ -296,26 +330,23 @@ export async function updatePersonPhoto(
     return { success: false, error: "Invalid photo" };
   }
 
-  const supabase = await createClient();
+  const db = await memberDb();
 
-  const { data: existing } = await supabase
-    .from("people")
-    .select("slug")
-    .eq("id", id)
-    .maybeSingle();
+  const existing = await readSlug(db, id);
 
-  const { data: updated, error } = await supabase
-    .from("people")
-    .update({ photo_url: stored })
-    .eq("id", id)
-    .is("deleted_at", null)
-    .select("id");
+  const { data: updated, error } = await db.run((tx) =>
+    tx
+      .update(people)
+      .set({ photo_url: stored })
+      .where(and(eq(people.id, id), isNull(people.deleted_at)))
+      .returning({ id: people.id }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
   if (!updated || updated.length === 0) return { success: false, error: OUT_OF_SCOPE };
 
   revalidatePath("/");
-  const slug = (existing as { slug?: string | null } | null)?.slug;
+  const slug = existing?.slug;
   if (slug) revalidatePath(`/person/${slug}`);
   revalidatePath(`/person/${id}`);
 
@@ -328,18 +359,13 @@ export async function unlinkParent(
   parentId: string,
   childId: string,
 ): Promise<{ success: boolean; error?: string }> {
-  const supabase = await createClient();
+  const db = await memberDb();
 
-  const { data: child } = await supabase
-    .from("people")
-    .select("father_id, mother_id, slug")
-    .eq("id", childId)
-    .maybeSingle();
+  const ch = await readParents(db, childId);
 
-  if (!child) return { success: false, error: "Child not found." };
+  if (!ch) return { success: false, error: "Child not found." };
 
-  const ch = child as { father_id: string | null; mother_id: string | null; slug: string | null };
-  const field =
+  const field: ParentSlot | null =
     ch.father_id === parentId
       ? "father_id"
       : ch.mother_id === parentId
@@ -348,11 +374,9 @@ export async function unlinkParent(
 
   if (!field) return { success: false, error: "Parent link not found." };
 
-  const { data: unlinked, error } = await supabase
-    .from("people")
-    .update({ [field]: null })
-    .eq("id", childId)
-    .select("id");
+  const { data: unlinked, error } = await db.run((tx) =>
+    tx.update(people).set(parentLink(field, null)).where(eq(people.id, childId)).returning({ id: people.id }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
   if (!unlinked || unlinked.length === 0) return { success: false, error: OUT_OF_SCOPE };
@@ -375,25 +399,32 @@ export async function linkSpouse(
     return { success: false, error: "Cannot marry a person to themselves." };
   }
 
-  const supabase = await createClient();
+  const db = await memberDb();
 
-  const { data: existing } = await supabase
-    .from("relationships")
-    .select("id, status")
-    .eq("type", "spouse")
-    .or(
-      `and(person_a_id.eq.${personAId},person_b_id.eq.${personBId}),and(person_a_id.eq.${personBId},person_b_id.eq.${personAId})`,
-    )
-    .maybeSingle();
+  // Either direction. Like PostgREST's maybeSingle(), two matching rows count as none.
+  const { data: existingRows } = await db.run((tx) =>
+    tx
+      .select({ id: relationships.id, status: relationships.status })
+      .from(relationships)
+      .where(
+        and(
+          eq(relationships.type, "spouse"),
+          or(
+            and(eq(relationships.person_a_id, personAId), eq(relationships.person_b_id, personBId)),
+            and(eq(relationships.person_a_id, personBId), eq(relationships.person_b_id, personAId)),
+          ),
+        ),
+      )
+      .limit(2),
+  );
+  const existing = onlyRow(existingRows);
 
   if (existing) {
-    const cur = existing as { id: string; status: string };
+    const cur = existing;
     if (cur.status !== status) {
-      const { data: changed, error: upErr } = await supabase
-        .from("relationships")
-        .update({ status })
-        .eq("id", cur.id)
-        .select("id");
+      const { data: changed, error: upErr } = await db.run((tx) =>
+        tx.update(relationships).set({ status }).where(eq(relationships.id, cur.id)).returning({ id: relationships.id }),
+      );
       if (upErr) return { success: false, error: writeErrorMessage(upErr) };
       if (!changed || changed.length === 0) return { success: false, error: OUT_OF_SCOPE };
     }
@@ -403,23 +434,24 @@ export async function linkSpouse(
     return { success: true, relationshipId: cur.id };
   }
 
-  const { data, error } = await supabase
-    .from("relationships")
-    .insert({
-      person_a_id: personAId,
-      person_b_id: personBId,
-      type: "spouse",
-      status,
-    })
-    .select("id")
-    .single();
+  const { data, error } = await db.run((tx) =>
+    tx
+      .insert(relationships)
+      .values({
+        person_a_id: personAId,
+        person_b_id: personBId,
+        type: "spouse",
+        status,
+      })
+      .returning({ id: relationships.id }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
 
   revalidatePath("/");
   revalidatePath(`/person/${personAId}`);
   revalidatePath(`/person/${personBId}`);
-  return { success: true, relationshipId: (data as { id: string }).id };
+  return { success: true, relationshipId: data[0].id };
 }
 
 // ── linkChild ─────────────────────────────────────────────────────────────────
@@ -438,33 +470,19 @@ export async function linkChild(
     return { success: false, error: "Invalid parent slot." };
   }
 
-  const supabase = await createClient();
-  const { data: parent } = await supabase
-    .from("people")
-    .select("gender")
-    .eq("id", parentId)
-    .maybeSingle();
+  const db = await memberDb();
+  const parent = await readGender(db, parentId);
   if (!parent) return { success: false, error: "Parent not found." };
 
-  const field = slot ?? ((parent as { gender: string }).gender === "f" ? "mother_id" : "father_id");
+  const field: ParentSlot = slot ?? (parent.gender === "f" ? "mother_id" : "father_id");
 
-  const { data: child } = await supabase
-    .from("people")
-    .select("father_id, mother_id, slug")
-    .eq("id", childId)
-    .maybeSingle();
-  const ch = child as { father_id: string | null; mother_id: string | null; slug: string | null } | null;
-  if (ch && ch[field as "father_id" | "mother_id"] && ch[field as "father_id" | "mother_id"] !== parentId) {
+  const ch = await readParents(db, childId);
+  if (ch && ch[field] && ch[field] !== parentId) {
     const role = field === "father_id" ? "father" : "mother";
     return { success: false, error: `This child already has a ${role}. Unlink the existing one first.` };
   }
 
-  const { data: linked, error } = await supabase
-    .from("people")
-    .update({ [field]: parentId })
-    .eq("id", childId)
-    .is("deleted_at", null)
-    .select("id");
+  const { data: linked, error } = await setParent(db, childId, field, parentId);
 
   if (error) return { success: false, error: writeErrorMessage(error) };
   if (!linked || linked.length === 0) return { success: false, error: OUT_OF_SCOPE };
@@ -496,19 +514,16 @@ export async function addSibling(
     return { success: false, error: "Cannot link a person to themselves." };
   }
 
-  const supabase = await createClient();
+  const db = await memberDb();
 
-  const { data: rows } = await supabase
-    .from("people")
-    .select("id, father_id, mother_id, slug")
-    .in("id", [personAId, personBId]);
+  const { data: rows } = await db.run((tx) =>
+    tx
+      .select({ id: people.id, father_id: people.father_id, mother_id: people.mother_id, slug: people.slug })
+      .from(people)
+      .where(inArray(people.id, [personAId, personBId])),
+  );
 
-  const records = (rows ?? []) as Array<{
-    id: string;
-    father_id: string | null;
-    mother_id: string | null;
-    slug: string | null;
-  }>;
+  const records = rows ?? [];
   const a = records.find((r) => r.id === personAId);
   const b = records.find((r) => r.id === personBId);
   if (!a || !b) return { success: false, error: "Person not found." };
@@ -531,58 +546,61 @@ export async function addSibling(
 
   // Case 2: a has a parent → copy to b
   if (a.father_id && !b.father_id) {
-    const { data: linked, error } = await supabase
-      .from("people")
-      .update({ father_id: a.father_id })
-      .eq("id", personBId)
-      .select("id");
+    const value = a.father_id;
+    const { data: linked, error } = await db.run((tx) =>
+      tx.update(people).set({ father_id: value }).where(eq(people.id, personBId)).returning({ id: people.id }),
+    );
     if (error) return { success: false, error: writeErrorMessage(error) };
     if (!linked || linked.length === 0) return { success: false, error: OUT_OF_SCOPE };
   } else if (a.mother_id && !b.mother_id) {
-    const { data: linked, error } = await supabase
-      .from("people")
-      .update({ mother_id: a.mother_id })
-      .eq("id", personBId)
-      .select("id");
+    const value = a.mother_id;
+    const { data: linked, error } = await db.run((tx) =>
+      tx.update(people).set({ mother_id: value }).where(eq(people.id, personBId)).returning({ id: people.id }),
+    );
     if (error) return { success: false, error: writeErrorMessage(error) };
     if (!linked || linked.length === 0) return { success: false, error: OUT_OF_SCOPE };
   } else if (b.father_id && !a.father_id) {
-    const { data: linked, error } = await supabase
-      .from("people")
-      .update({ father_id: b.father_id })
-      .eq("id", personAId)
-      .select("id");
+    const value = b.father_id;
+    const { data: linked, error } = await db.run((tx) =>
+      tx.update(people).set({ father_id: value }).where(eq(people.id, personAId)).returning({ id: people.id }),
+    );
     if (error) return { success: false, error: writeErrorMessage(error) };
     if (!linked || linked.length === 0) return { success: false, error: OUT_OF_SCOPE };
   } else if (b.mother_id && !a.mother_id) {
-    const { data: linked, error } = await supabase
-      .from("people")
-      .update({ mother_id: b.mother_id })
-      .eq("id", personAId)
-      .select("id");
+    const value = b.mother_id;
+    const { data: linked, error } = await db.run((tx) =>
+      tx.update(people).set({ mother_id: value }).where(eq(people.id, personAId)).returning({ id: people.id }),
+    );
     if (error) return { success: false, error: writeErrorMessage(error) };
     if (!linked || linked.length === 0) return { success: false, error: OUT_OF_SCOPE };
   } else {
     // Neither has a parent: link both through an "Unknown parent" card.
-    const slug = await uniqueSlug(supabase, "unknown-parent");
-    const { data: created, error: insErr } = await supabase
-      .from("people")
-      .insert({ is_placeholder: true, gender: "unknown", slug })
-      .select("id")
-      .single();
+    const slug = await uniqueSlug(db, "unknown-parent");
+    const { data: createdRows, error: insErr } = await db.run((tx) =>
+      tx.insert(people).values({ is_placeholder: true, gender: "unknown", slug }).returning({ id: people.id }),
+    );
+    const created = createdRows?.[0];
     if (insErr || !created) return { success: false, error: insErr ? writeErrorMessage(insErr) : "Couldn't add the unknown parent." };
-    const { data: linked, error } = await supabase
-      .from("people")
-      .update({ father_id: created.id })
-      .in("id", [personAId, personBId])
-      .is("deleted_at", null)
-      .select("id");
+    const { data: linked, error } = await db.run((tx) =>
+      tx
+        .update(people)
+        .set({ father_id: created.id })
+        .where(and(inArray(people.id, [personAId, personBId]), isNull(people.deleted_at)))
+        .returning({ id: people.id }),
+    );
     if (error || !linked || linked.length < 2) {
       // Undo: the placeholder was added by this member, so they may remove it again.
+      // Best effort, as before: a failed undo step is not reported.
       if (linked && linked.length > 0) {
-        await supabase.from("people").update({ father_id: null }).in("id", linked.map((r) => r.id)).eq("father_id", created.id);
+        const linkedIds = linked.map((r) => r.id);
+        await db.run((tx) =>
+          tx
+            .update(people)
+            .set({ father_id: null })
+            .where(and(inArray(people.id, linkedIds), eq(people.father_id, created.id))),
+        );
       }
-      await supabase.from("people").update({ deleted_at: new Date().toISOString() }).eq("id", created.id);
+      await db.run((tx) => tx.update(people).set({ deleted_at: new Date().toISOString() }).where(eq(people.id, created.id)));
       return { success: false, error: error ? writeErrorMessage(error) : OUT_OF_SCOPE };
     }
     revalidateSiblings(a, b);
@@ -606,8 +624,8 @@ function revalidateSiblings(a: { id: string; slug: string | null }, b: { id: str
 // unclaimed person they added), then clears the parent links pointing at the
 // person and soft-deletes them in one transaction.
 async function softDeletePerson(id: string): Promise<{ success: boolean; error?: string }> {
-  const supabase = await createClient();
-  const { error } = await supabase.rpc("delete_person", { p_id: id });
+  const db = await memberDb();
+  const { error } = await db.run((tx) => tx.execute(sql`select public.delete_person(${id}::uuid)`));
   if (error) return { success: false, error: writeErrorMessage(error) };
   return { success: true };
 }
