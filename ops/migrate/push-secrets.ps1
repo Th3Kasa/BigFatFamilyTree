@@ -22,9 +22,14 @@ foreach ($line in Get-Content $file) {
 $missing = $names | Where-Object { -not $values[$_] }
 if ($missing) { throw ("Fill these in .env.migration.local first: " + ($missing -join ", ")) }
 
+gh auth status *> $null
+if ($LASTEXITCODE -ne 0) { throw "GitHub CLI is not signed in. Run: gh auth login   (then run this script again)" }
+
 gh api --method PUT "repos/$repo/environments/$envName" --silent
+if ($LASTEXITCODE -ne 0) { throw "Could not create the '$envName' environment (exit $LASTEXITCODE)." }
 foreach ($n in $names) {
   $values[$n] | gh secret set $n --repo $repo --env $envName
+  if ($LASTEXITCODE -ne 0) { throw "Could not set $n (exit $LASTEXITCODE); nothing after it was set." }
   Write-Host "set $n"
 }
 Write-Host "Done. Secrets are in the '$envName' environment of $repo."
