@@ -150,7 +150,7 @@ describe("every place that shows photos goes through the signer", () => {
     "src/app/person/[id]/edit/page.tsx",
     "src/app/relationships/page.tsx",
     "src/lib/members/current-person.ts",
-    "src/lib/client/family-directory.ts",
+    "src/lib/actions/directory.ts",
   ])("%s", (file) => {
     expect(read(file)).toMatch(/withSignedPhotos|signRowPhotos/);
   });

@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
-import { signRowPhotos } from "@/lib/storage/sign";
-import { createClient } from "@/lib/supabase/client";
+import { loadFamilyDirectory } from "@/lib/actions/directory";
 import { getDisplayName } from "@/lib/utils";
 
 /**
  * Client-side family directory used by the top-bar search, the mobile people
  * sheet and the Add menu's person picker. Loaded lazily (on first focus/open)
- * with the signed-in user's session, so RLS applies exactly as on the server.
- * Results are cached briefly so opening search twice doesn't refetch.
+ * by a server action that reads as the signed-in member (lib/actions/directory.ts),
+ * so RLS applies exactly as on the server; photos arrive as /api/photo links
+ * (signRowPhotos). Results are cached briefly so opening search twice doesn't refetch.
  */
 
 export type DirectoryPerson = {
@@ -40,29 +40,8 @@ export type Directory = {
 const STALE_MS = 30_000;
 let cache: { at: number; promise: Promise<Directory> } | null = null;
 
-async function fetchDirectory(): Promise<Directory> {
-  const supabase = createClient();
-  const [peopleRes, eventsRes] = await Promise.all([
-    supabase
-      .from("people")
-      .select(
-        "id, slug, given_en, given_ar, family_name_en, family_name_ar, photo_url, gender, birth_date, death_date, is_placeholder",
-      )
-      .is("deleted_at", null)
-      .order("given_en"),
-    supabase
-      .from("events")
-      .select("id, person_id, type, location, story_en, story_ar")
-      .order("created_at", { ascending: false })
-      .limit(500),
-  ]);
-  // The photos bucket is private: sign the whole directory with one request.
-  const people: DirectoryPerson[] = await signRowPhotos(
-    supabase,
-    ((peopleRes.data ?? []) as (DirectoryPerson & { is_placeholder?: boolean })[]).filter((p) => !p.is_placeholder),
-  );
-  const stories = (eventsRes.data ?? []) as DirectoryStory[];
-  return { people, stories };
+function fetchDirectory(): Promise<Directory> {
+  return loadFamilyDirectory();
 }
 
 export function loadDirectory(): Promise<Directory> {
