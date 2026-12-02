@@ -1,5 +1,7 @@
 import "server-only";
-import { createServiceClient } from "@/lib/supabase/service";
+import { count, eq, sql } from "drizzle-orm";
+import { withService, type Tx } from "@/lib/db/service";
+import { profiles } from "@/lib/db/schema";
 
 // BOOTSTRAP_ADMIN_CREDENTIALS exists to create the FIRST admin of a fresh
 // install. Once any admin exists it does nothing: it never re-promotes anyone
@@ -8,22 +10,39 @@ import { createServiceClient } from "@/lib/supabase/service";
 /** The one message every bootstrap failure shows, so nothing about the allowlist or accounts leaks. */
 export const BOOTSTRAP_FAILED = "Sign-in failed";
 
-type Svc = ReturnType<typeof createServiceClient>;
-
 /** How many admins exist; null if that could not be read (treated as "not zero", so nothing is promoted). */
-export async function countAdmins(svc: Svc): Promise<number | null> {
-  const { count, error } = await svc
-    .from("profiles")
-    .select("id", { count: "exact", head: true })
-    .eq("role", "admin");
-  return error ? null : (count ?? 0);
+export async function countAdmins(tx?: Tx): Promise<number | null> {
+  const run = async (t: Tx) => {
+    const [row] = await t.select({ n: count() }).from(profiles).where(eq(profiles.role, "admin"));
+    return Number(row?.n ?? 0);
+  };
+  try {
+    return tx ? await run(tx) : await withService(null, run);
+  } catch (e) {
+    console.error("[bootstrap] could not count admins:", e instanceof Error ? e.message : e);
+    return null;
+  }
 }
 
-/** Make this user the first admin, but only while there are zero admins. Returns true if it promoted. */
-export async function promoteIfNoAdmins(svc: Svc, userId: string): Promise<boolean> {
-  if ((await countAdmins(svc)) !== 0) return false;
-  const { error } = await svc
-    .from("profiles")
-    .upsert({ id: userId, role: "admin", approved_at: new Date().toISOString() }, { onConflict: "id" });
-  return !error;
+/**
+ * Make this user the first admin, but only while there are zero admins.
+ * Serialised with a transaction-scoped advisory lock, so two first sign-ins at
+ * the same moment cannot both win. Returns true if it promoted.
+ */
+export async function promoteIfNoAdmins(userId: string): Promise<boolean> {
+  try {
+    return await withService(userId, async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('bfft:bootstrap-admin'))`);
+      if ((await countAdmins(tx)) !== 0) return false;
+      const promoted = await tx
+        .update(profiles)
+        .set({ role: "admin", approved_at: new Date().toISOString() })
+        .where(eq(profiles.id, userId))
+        .returning({ id: profiles.id });
+      return promoted.length === 1;
+    });
+  } catch (e) {
+    console.error("[bootstrap] promotion failed:", e instanceof Error ? e.message : e);
+    return false;
+  }
 }

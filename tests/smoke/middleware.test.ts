@@ -3,8 +3,10 @@ import { isPublicPath } from "@/middleware";
 
 describe("middleware path classification", () => {
   it("classifies /login as public", () => expect(isPublicPath("/login")).toBe(true));
-  it("classifies /auth/callback as public", () =>
-    expect(isPublicPath("/auth/callback")).toBe(true));
+  it("classifies Better Auth's endpoints as public", () =>
+    expect(isPublicPath("/api/auth/sign-in/email")).toBe(true));
+  it("the old Supabase callback is gone (no longer public)", () =>
+    expect(isPublicPath("/auth/callback")).toBe(false));
   it("classifies / as public (landing page)", () => expect(isPublicPath("/")).toBe(true));
   it("classifies /transcripts as protected", () =>
     expect(isPublicPath("/transcripts")).toBe(false));
@@ -12,4 +14,29 @@ describe("middleware path classification", () => {
     expect(isPublicPath("/admin/users")).toBe(false));
   it("classifies static asset paths as public", () =>
     expect(isPublicPath("/_next/static/foo.js")).toBe(true));
+});
+
+describe("middleware: credential endpoints and CSP", () => {
+  it("rate limits Better Auth's credential and email endpoints, not session reads or sign-out", async () => {
+    const { isCredentialEndpoint } = await import("@/middleware");
+    expect(isCredentialEndpoint("/api/auth/sign-in/email", "POST")).toBe(true);
+    expect(isCredentialEndpoint("/api/auth/sign-in/magic-link", "POST")).toBe(true);
+    expect(isCredentialEndpoint("/api/auth/request-password-reset", "POST")).toBe(true);
+    expect(isCredentialEndpoint("/api/auth/reset-password", "POST")).toBe(true);
+    expect(isCredentialEndpoint("/api/auth/magic-link/verify", "GET")).toBe(true);
+    expect(isCredentialEndpoint("/api/auth/reset-password/abc", "GET")).toBe(true);
+    expect(isCredentialEndpoint("/api/auth/get-session", "GET")).toBe(false);
+    expect(isCredentialEndpoint("/api/auth/sign-out", "POST")).toBe(false);
+    expect(isCredentialEndpoint("/login", "POST")).toBe(false);
+  });
+
+  it("CSP lets the browser reach R2 for uploads and nothing of Supabase", async () => {
+    const { contentSecurityPolicy } = await import("@/middleware");
+    const csp = contentSecurityPolicy(false);
+    expect(csp).toContain("connect-src 'self' https://*.r2.cloudflarestorage.com;");
+    expect(csp).not.toMatch(/supabase/i);
+    expect(csp).not.toContain("unsafe-eval");
+    expect(contentSecurityPolicy(true)).toContain("'unsafe-eval'");
+    expect(csp).toContain("frame-ancestors 'none'");
+  });
 });

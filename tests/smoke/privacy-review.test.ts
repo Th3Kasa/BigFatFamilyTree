@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { claimWords, hasFullName } from "@/lib/members/claim-query";
@@ -183,21 +183,34 @@ describe("invite redirect never uses the Host header", () => {
 
 describe("bootstrap admin only creates the FIRST admin", () => {
   const actions = read("app/(auth)/login/actions.ts");
-  const callback = read("app/(auth)/auth/callback/route.ts");
+  const authServer = read("lib/auth/server.ts");
   const helper = read("lib/auth/bootstrap-admin.ts");
 
   it("promotes only while there are zero admins", () => {
-    expect(helper).toMatch(/\(await countAdmins\(svc\)\) !== 0\) return false/);
+    expect(helper).toMatch(/\(await countAdmins\(tx\)\) !== 0\) return false/);
+    expect(helper).toContain("pg_advisory_xact_lock");
     expect(actions).toMatch(/\(await countAdmins\(svc\)\) !== 0\) return FAILED/);
   });
   it("no longer upserts a role on every sign-in", () => {
-    expect(callback).not.toMatch(/upsert\(\{ id: user\.id, role: "admin" \}/);
-    expect(callback).toContain("promoteIfNoAdmins");
+    expect(authServer).not.toMatch(/role: "admin"/);
+    expect(authServer).toContain("promoteIfNoAdmins(owner.id)");
     expect(actions).not.toMatch(/upsert\(\{ id: userId, role: "admin" \}/);
   });
   it("every failure returns one identical generic result (no reason or details)", () => {
     expect(actions).not.toMatch(/reason:|details:|not_bootstrap|create_failed|Invalid password|allowlist/);
     expect(actions.match(/return FAILED/g)!.length).toBeGreaterThan(5);
+  });
+});
+
+describe("sign-in links only ever land on this site", () => {
+  const authServer = read("lib/auth/server.ts");
+  it("the Supabase implicit-flow callback and set-session endpoint are gone", () => {
+    expect(existsSync(path.join(root, "app/(auth)/auth/callback/route.ts"))).toBe(false);
+    expect(existsSync(path.join(root, "app/api/auth/set-session/route.ts"))).toBe(false);
+  });
+  it("Better Auth accepts callback URLs only from the configured origins", () => {
+    expect(authServer).toContain("trustedOrigins: trustedOriginsFrom(e.BETTER_AUTH_URL, e.NEXT_PUBLIC_APP_URL)");
+    expect(authServer).not.toContain('"*"');
   });
 });
 

@@ -12,6 +12,8 @@ import { account, profiles, session, user, verification } from "@/lib/db/schema"
 import { hashPassword, isLegacyBcryptHash, verifyStoredPassword } from "@/lib/auth/password";
 import { sendAuthEmail } from "@/lib/auth/emails";
 import { isPlaceholderEmail, updatePasswordRedirect } from "@/lib/auth/pin-setup";
+import { bootstrapAdminEmails, isBootstrapAdmin } from "@/lib/auth/bootstrap";
+import { promoteIfNoAdmins } from "@/lib/auth/bootstrap-admin";
 
 // Better Auth: the one place sessions are created and checked.
 //
@@ -28,6 +30,9 @@ import { isPlaceholderEmail, updatePasswordRedirect } from "@/lib/auth/pin-setup
 //    admin invitation or the first-admin bootstrap, all server-side.
 //  * Better Auth's own rate limiter is off: the Upstash limits in lib/ratelimit
 //    (middleware + PIN flows) stay the single source of truth.
+
+/** Cookie names start with this (bfft.session_token; __Secure- in production). */
+export const AUTH_COOKIE_PREFIX = "bfft";
 
 /** 30 days. */
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
@@ -160,7 +165,7 @@ function createAuth() {
       },
     },
     advanced: {
-      cookiePrefix: "bfft",
+      cookiePrefix: AUTH_COOKIE_PREFIX,
       useSecureCookies: isProduction,
       defaultCookieAttributes: { httpOnly: true, sameSite: "lax", secure: isProduction, path: "/" },
       database: { generateId: () => crypto.randomUUID() },
@@ -171,6 +176,18 @@ function createAuth() {
         create: {
           async before(newSession, ctx) {
             return { data: { ...newSession, authMethod: authMethodFor(ctx?.path, pinSignIn.getStore() === true) } };
+          },
+          async after(created, ctx) {
+            // First run only: a bootstrap email becomes admin on its first
+            // sign-in while there are ZERO admins (whatever the sign-in method).
+            if (bootstrapAdminEmails().size === 0) return;
+            try {
+              const internal = ctx?.context.internalAdapter ?? (await getAuth().$context).internalAdapter;
+              const owner = await internal.findUserById(created.userId);
+              if (owner && isBootstrapAdmin(owner.email)) await promoteIfNoAdmins(owner.id);
+            } catch (err) {
+              console.error("[bootstrap admin] failed:", err instanceof Error ? err.message : err);
+            }
           },
         },
       },

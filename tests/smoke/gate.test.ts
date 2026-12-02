@@ -16,7 +16,7 @@ describe("requiresApproval", () => {
     "%s needs approval",
     (p) => expect(requiresApproval(p)).toBe(true),
   );
-  it.each(["/welcome", "/login", "/update-password", "/auth/callback", "/auth/signout", "/api/auth/set-session", "/api/me/status", "/_next/data/x.json"])(
+  it.each(["/welcome", "/login", "/update-password", "/auth/signout", "/api/me/status", "/_next/data/x.json"])(
     "%s is open to unapproved users",
     (p) => expect(requiresApproval(p)).toBe(false),
   );
@@ -50,7 +50,7 @@ describe("decideAccess (the middleware routing decision)", () => {
     }
   });
   it("lets an unapproved user reach the allowed routes", () => {
-    for (const pathname of ["/welcome", "/login", "/update-password", "/auth/callback", "/auth/signout", "/api/auth/set-session"]) {
+    for (const pathname of ["/welcome", "/login", "/update-password", "/auth/signout"]) {
       expect(decideAccess({ ...base, pathname, approved: false })).toEqual({ kind: "allow" });
     }
   });

@@ -1,8 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { updateSession } from "@/lib/supabase/middleware";
-import { checkLimit } from "@/lib/ratelimit";
+import { eq } from "drizzle-orm";
+import { getSessionCookie } from "better-auth/cookies";
+import { checkLimit, checkLimitStrict } from "@/lib/ratelimit";
 import { env } from "@/lib/env";
 import { isApproved } from "@/lib/members/approval";
+import { AUTH_COOKIE_PREFIX, getAuth } from "@/lib/auth/server";
+import { withUser } from "@/lib/db/client";
+import { profiles } from "@/lib/db/schema";
 import {
   APPROVAL_COOKIE,
   APPROVAL_TTL_SECONDS,
@@ -18,7 +22,7 @@ import {
 // Exact-match only, so a route added later under the same path never becomes
 // public by accident.
 const PUBLIC_EXACT = ["/api/me/status"];
-const PUBLIC_PREFIXES = ["/login", "/update-password", "/auth/callback", "/api/auth", "/_next", "/favicon.ico", "/privacy"];
+const PUBLIC_PREFIXES = ["/login", "/update-password", "/api/auth", "/_next", "/favicon.ico", "/privacy"];
 
 // File extensions that should bypass auth (static assets under /public).
 // Includes images, fonts, icons, and OG/manifest files.
@@ -40,6 +44,22 @@ export function isPublicPath(pathname: string): boolean {
   );
 }
 
+/**
+ * Better Auth endpoints that check a credential or send an email: limited per
+ * IP here, failing CLOSED (Better Auth's own limiter is off). Session reads and
+ * sign-out are not credentials and stay unlimited.
+ */
+export function isCredentialEndpoint(pathname: string, method: string): boolean {
+  if (!pathname.startsWith("/api/auth/")) return false;
+  if (pathname === "/api/auth/get-session" || pathname === "/api/auth/sign-out") return false;
+  return method === "POST" || pathname.startsWith("/api/auth/magic-link/verify") || pathname.startsWith("/api/auth/reset-password/");
+}
+
+/** The Content-Security-Policy. Browser uploads go straight to R2 with presigned URLs. */
+export function contentSecurityPolicy(isDevelopment: boolean): string {
+  return `default-src 'self'; img-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline'${isDevelopment ? " 'unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.r2.cloudflarestorage.com; font-src 'self' data:; worker-src blob:; frame-src https://www.youtube-nocookie.com https://www.facebook.com https://www.instagram.com; frame-ancestors 'none'`;
+}
+
 function applySecurityHeaders(res: NextResponse) {
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("X-Frame-Options", "DENY");
@@ -49,10 +69,32 @@ function applySecurityHeaders(res: NextResponse) {
     "Strict-Transport-Security",
     "max-age=63072000; includeSubDomains; preload",
   );
-  res.headers.set(
-    "Content-Security-Policy",
-    `default-src 'self'; img-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.supabase.co; font-src 'self' data:; worker-src blob:; frame-src https://www.youtube-nocookie.com https://www.facebook.com https://www.instagram.com; frame-ancestors 'none'`,
-  );
+  res.headers.set("Content-Security-Policy", contentSecurityPolicy(process.env.NODE_ENV === "development"));
+  return res;
+}
+
+function clientIp(request: NextRequest): string {
+  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
+}
+
+/**
+ * The signed-in user for routing, plus any Set-Cookie headers Better Auth
+ * produced (a session extended today, a refreshed cookie cache). No session
+ * cookie means no lookup at all. A failed lookup reads as signed out.
+ */
+async function sessionFor(request: NextRequest): Promise<{ userId: string | null; setCookies: string[] }> {
+  if (!getSessionCookie(request, { cookiePrefix: AUTH_COOKIE_PREFIX })) return { userId: null, setCookies: [] };
+  try {
+    const { headers, response } = await getAuth().api.getSession({ headers: request.headers, returnHeaders: true });
+    return { userId: response?.user.id ?? null, setCookies: headers.getSetCookie() };
+  } catch (e) {
+    console.error("[middleware] session lookup failed:", e instanceof Error ? e.message : e);
+    return { userId: null, setCookies: [] };
+  }
+}
+
+function withCookies(res: NextResponse, setCookies: string[]): NextResponse {
+  for (const c of setCookies) res.headers.append("Set-Cookie", c);
   return res;
 }
 
@@ -64,45 +106,49 @@ export async function middleware(request: NextRequest) {
     return applySecurityHeaders(NextResponse.next());
   }
 
-  if (pathname.startsWith("/login") || pathname.startsWith("/auth/callback")) {
-    const ip =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
-    const { success } = await checkLimit("auth", ip);
-    if (!success) {
+  const tooMany = () =>
+    applySecurityHeaders(new NextResponse("Too many requests", { status: 429, headers: { "Retry-After": "60" } }));
+
+  if (isCredentialEndpoint(pathname, request.method)) {
+    const limit = await checkLimitStrict("auth", clientIp(request));
+    if (limit.unavailable) {
       return applySecurityHeaders(
-        new NextResponse("Too many requests", {
-          status: 429,
-          headers: { "Retry-After": "60" },
-        }),
+        new NextResponse("Sign-in is busy. Please try again shortly.", { status: 503, headers: { "Retry-After": "30" } }),
       );
     }
+    if (!limit.success) return tooMany();
+  } else if (pathname.startsWith("/login")) {
+    const { success } = await checkLimit("auth", clientIp(request));
+    if (!success) return tooMany();
   }
 
-  const { response, user, supabase } = await updateSession(request);
+  const { userId, setCookies } = await sessionFor(request);
 
   // Approval: only asked for signed-in users on app routes. A signed cookie
   // (5 minutes) means approved members cost zero extra queries; everyone else
-  // costs one read of their own profile row.
+  // costs one read of their own profile row (as that member, RLS applies).
   let approved: boolean | null = null;
   let cookieToSet: string | null = null;
   let clearCookie = false;
-  if (user && requiresApproval(pathname)) {
-    const secret = env().SUPABASE_SERVICE_ROLE_KEY;
-    if (await verifyApproval(request.cookies.get(APPROVAL_COOKIE)?.value, user.id, secret)) {
+  if (userId && requiresApproval(pathname)) {
+    const secret = env().APP_HMAC_SECRET;
+    if (await verifyApproval(request.cookies.get(APPROVAL_COOKIE)?.value, userId, secret)) {
       approved = true;
     } else {
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("role, approved_at")
-        .eq("id", user.id)
-        .maybeSingle();
-      if (error) {
-        // Routing is a convenience; RLS is the gate. Fail open, don't cache.
-        console.error("[middleware] approval lookup failed:", error.message);
-      } else {
-        approved = isApproved(data);
-        if (approved) cookieToSet = await signApproval(user.id, secret);
+      try {
+        const [row] = await withUser(userId, (tx) =>
+          tx
+            .select({ role: profiles.role, approved_at: profiles.approved_at })
+            .from(profiles)
+            .where(eq(profiles.id, userId))
+            .limit(1),
+        );
+        approved = isApproved(row ?? null);
+        if (approved) cookieToSet = await signApproval(userId, secret);
         else clearCookie = true;
+      } catch (e) {
+        // Routing is a convenience; RLS is the gate. Fail open, don't cache.
+        console.error("[middleware] approval lookup failed:", e instanceof Error ? e.message : e);
       }
     }
   }
@@ -112,7 +158,7 @@ export async function middleware(request: NextRequest) {
     pathname,
     search,
     isPublic: isPublicPath(pathname),
-    signedIn: !!user,
+    signedIn: !!userId,
     approved,
   });
 
@@ -121,19 +167,18 @@ export async function middleware(request: NextRequest) {
     url.pathname = "/login";
     url.search = "";
     url.searchParams.set("next", decision.next);
-    return applySecurityHeaders(NextResponse.redirect(url));
+    return applySecurityHeaders(withCookies(NextResponse.redirect(url), setCookies));
   }
   if (decision.kind === "welcome") {
     const url = request.nextUrl.clone();
     url.pathname = "/welcome";
     url.search = "";
-    const redirect = NextResponse.redirect(url);
-    // Carry over any session cookies Supabase just refreshed.
-    for (const c of response.cookies.getAll()) redirect.cookies.set(c);
+    const redirect = withCookies(NextResponse.redirect(url), setCookies);
     if (clearCookie) redirect.cookies.delete(APPROVAL_COOKIE);
     return applySecurityHeaders(redirect);
   }
 
+  const response = withCookies(NextResponse.next(), setCookies);
   if (cookieToSet) {
     response.cookies.set(APPROVAL_COOKIE, cookieToSet, {
       httpOnly: true,
@@ -148,5 +193,7 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
+  // Node.js runtime: the session and approval lookups use the database driver.
+  runtime: "nodejs",
   matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
 };
