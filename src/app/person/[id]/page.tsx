@@ -5,7 +5,10 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, PenLine, Plus, UserPen, Waypoints } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { events as eventsTable, people as peopleTable, profiles, relationships as relationshipsTable } from "@/lib/db/schema";
+import { firstOrNull, memberRead } from "@/lib/data/read";
+import { relationshipColumns } from "@/lib/data/people";
 import { getSessionUser } from "@/lib/auth/session";
 import { getLang, type Lang } from "@/lib/lang/server";
 import { deletePerson } from "@/lib/actions/people";
@@ -36,8 +39,21 @@ type Props = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const FAMILY_COLUMNS =
-  "id, slug, given_en, given_ar, family_name_en, family_name_ar, father_id, mother_id, gender, is_placeholder, photo_url, birth_date, death_date";
+const FAMILY_COLUMNS = {
+  id: peopleTable.id,
+  slug: peopleTable.slug,
+  given_en: peopleTable.given_en,
+  given_ar: peopleTable.given_ar,
+  family_name_en: peopleTable.family_name_en,
+  family_name_ar: peopleTable.family_name_ar,
+  father_id: peopleTable.father_id,
+  mother_id: peopleTable.mother_id,
+  gender: peopleTable.gender,
+  is_placeholder: peopleTable.is_placeholder,
+  photo_url: peopleTable.photo_url,
+  birth_date: peopleTable.birth_date,
+  death_date: peopleTable.death_date,
+} as const;
 
 const EVENT_STYLE: Record<string, { en: string; ar: string; bg: string; fg: string }> = {
   birth: { en: "Born", ar: "الميلاد", bg: "#E3EEDF", fg: "#2F5A27" },
@@ -59,12 +75,17 @@ function pickTab(v: string | string[] | undefined): TabKey {
 
 // Memoised per request: generateMetadata and the page share one lookup.
 const loadPerson = cache(async (id: string) => {
-  const supabase = await createClient();
-  const q = supabase.from("people").select("*").is("deleted_at", null);
-  const { data } = await (UUID_RE.test(id) ? q.eq("id", id) : q.eq("slug", id)).maybeSingle();
+  const user = await getSessionUser();
+  const match = UUID_RE.test(id) ? eq(peopleTable.id, id) : eq(peopleTable.slug, id);
+  const data = await memberRead(
+    user?.id,
+    "person:load",
+    async (tx) => firstOrNull(await tx.select().from(peopleTable).where(and(isNull(peopleTable.deleted_at), match)).limit(2)),
+    null,
+  );
   // Photos are private: swap the stored path for a short-lived signed URL.
-  const person = data ? (await withSignedPhotos(supabase, [data]))[0] : data;
-  return { supabase, person };
+  const person = data ? (await withSignedPhotos(null, [data]))[0] : data;
+  return { person };
 });
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -100,41 +121,59 @@ function eventTitle(e: { type: string; custom_label: string | null; location: st
 
 export default async function PersonPage({ params, searchParams }: Props) {
   const [{ id }, sp, lang] = await Promise.all([params, searchParams, getLang()]);
-  const { supabase, person } = await loadPerson(id);
+  const { person } = await loadPerson(id);
   if (!person) notFound();
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
 
   const personId = person.id as string;
   const ref = encodeURIComponent((person.slug as string | null) ?? personId);
 
+  // Each read as the member (RLS decides), in its own transaction, in parallel.
   const user = await getSessionUser();
-  const [{ data: viewerProfile }, { data: events }, { data: peopleRows }, { data: relRows }, birthOrders, viewer, photosEnabled] = await Promise.all([
-    user ? supabase.from("profiles").select("role").eq("id", user.id).single() : Promise.resolve({ data: null }),
-    supabase.from("events").select("*").eq("person_id", personId),
-    supabase.from("people").select(FAMILY_COLUMNS).is("deleted_at", null),
-    supabase.from("relationships").select("id, person_a_id, person_b_id, type, status, order_index"),
-    fetchBirthOrders(supabase),
-    getViewer(supabase),
+  const uid = user?.id;
+  const [viewerProfile, events, peopleRows, relRows, birthOrders, viewer, photosEnabled] = await Promise.all([
+    memberRead(
+      uid,
+      "person:role",
+      async (tx, me) => firstOrNull(await tx.select({ role: profiles.role }).from(profiles).where(eq(profiles.id, me)).limit(2)),
+      null,
+    ),
+    memberRead(uid, "person:events", (tx) => tx.select().from(eventsTable).where(eq(eventsTable.person_id, personId)), null),
+    memberRead(uid, "person:family", (tx) => tx.select(FAMILY_COLUMNS).from(peopleTable).where(isNull(peopleTable.deleted_at)), null),
+    memberRead(uid, "person:relationships", (tx) => tx.select(relationshipColumns).from(relationshipsTable), null),
+    memberRead(uid, "person:birth-order", (tx) => fetchBirthOrders(tx), new Map<string, number>()),
+    memberRead(uid, "person:viewer", (tx) => getViewer(tx), null),
     driveReady(),
   ]);
-  const timeline = await loadTimeline(supabase, personId, viewer?.userId ?? null);
+  // loadTimeline reports a failed read as { available: false }; a lost connection gives the same.
+  const timeline = await memberRead(
+    uid,
+    "person:timeline",
+    (tx) => loadTimeline(tx, personId, viewer?.userId ?? null),
+    { available: false, posts: [] },
+  );
   const timelineViewer: TimelineViewer | null = viewer?.approved
     ? { userId: viewer.userId, name: viewer.name, isAdmin: viewer.isAdmin, ownsProfile: viewer.personId === personId, personId: viewer.personId }
     : null;
-  const role = (viewerProfile as { role?: string } | null)?.role ?? "";
+  const role = viewerProfile?.role ?? "";
   const isAdmin = role === "admin";
   // Details, photo, family links and life events: only the editor's close family
   // (can_edit_person). Memories: any editor, on any page.
-  const canEdit = await canEditPerson(supabase, role, personId);
+  const canEdit = await memberRead(uid, "person:can-edit", (tx) => canEditPerson(tx, role, personId), false);
   const canWriteMemory = role === "admin" || role === "editor";
   // Deleting: admins, or an editor removing an unclaimed person they added (delete_person enforces it).
   let canDelete = isAdmin;
   if (!canDelete && canEdit && user && person.created_by === user.id) {
-    const { data: claimed } = await supabase.rpc("claimed_person_ids");
-    canDelete = !((claimed ?? []) as string[]).includes(personId);
+    const claimed = await memberRead(
+      uid,
+      "person:claimed",
+      async (tx) => (await tx.execute<{ id: string }>(sql`select id from public.claimed_person_ids() as t(id)`)).rows.map((r) => r.id),
+      null,
+    );
+    canDelete = !(claimed ?? []).includes(personId);
   }
 
-  const allPeople = withBirthOrder(await withSignedPhotos(supabase, (peopleRows ?? []) as FamilyPerson[]), birthOrders);
+  const allPeople = withBirthOrder(await withSignedPhotos(null, (peopleRows ?? []) as FamilyPerson[]), birthOrders);
   const timelinePeople: TimelinePerson[] = allPeople
     .filter((p) => !p.is_placeholder)
     .map((p) => ({

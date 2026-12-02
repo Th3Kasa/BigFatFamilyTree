@@ -2,7 +2,9 @@ import Link from "next/link";
 import { withSignedPhotos } from "@/lib/storage/photos";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { and, eq, isNull } from "drizzle-orm";
+import { people as peopleTable, profiles } from "@/lib/db/schema";
+import { firstOrNull, memberRead } from "@/lib/data/read";
 import { getSessionUser } from "@/lib/auth/session";
 import { getLang } from "@/lib/lang/server";
 import { getDisplayName } from "@/lib/utils";
@@ -26,7 +28,7 @@ export default async function NewEventPage({
   searchParams: Promise<{ kind?: string | string[] }>;
 }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
-  const [supabase, lang] = await Promise.all([createClient(), getLang()]);
+  const lang = await getLang();
   const memory = sp.kind === "memory";
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
 
@@ -34,25 +36,39 @@ export default async function NewEventPage({
   if (!user) redirect("/login");
 
   // Viewers cannot author events (RLS enforces this too — this is UX).
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .single();
-  const role = (profile as { role?: string } | null)?.role;
+  const profile = await memberRead(
+    user.id,
+    "event/new:role",
+    async (tx, me) => firstOrNull(await tx.select({ role: profiles.role }).from(profiles).where(eq(profiles.id, me)).limit(2)),
+    null,
+  );
+  const role = profile?.role;
 
-  const columns = "id, slug, given_en, given_ar, family_name_en, family_name_ar, photo_url";
-  const personQuery = UUID_RE.test(id)
-    ? supabase.from("people").select(columns).eq("id", id).is("deleted_at", null).single()
-    : supabase.from("people").select(columns).eq("slug", id).is("deleted_at", null).single();
-  const { data: rawPerson } = await personQuery;
+  const columns = {
+    id: peopleTable.id,
+    slug: peopleTable.slug,
+    given_en: peopleTable.given_en,
+    given_ar: peopleTable.given_ar,
+    family_name_en: peopleTable.family_name_en,
+    family_name_ar: peopleTable.family_name_ar,
+    photo_url: peopleTable.photo_url,
+  };
+  const match = UUID_RE.test(id) ? eq(peopleTable.id, id) : eq(peopleTable.slug, id);
+  const rawPerson = await memberRead(
+    user.id,
+    "event/new:person",
+    async (tx) => firstOrNull(await tx.select(columns).from(peopleTable).where(and(match, isNull(peopleTable.deleted_at))).limit(2)),
+    null,
+  );
   if (!rawPerson) notFound();
-  const person = (await withSignedPhotos(supabase, [rawPerson]))[0];
+  const person = (await withSignedPhotos(null, [rawPerson]))[0];
 
   const returnHref = `/person/${encodeURIComponent(person.slug ?? person.id)}`;
   if (role !== "admin" && role !== "editor") redirect(returnHref);
   // Life events (not memories) only for people in the editor's close family.
-  if (!memory && !(await canEditPerson(supabase, role, person.id as string))) redirect(returnHref);
+  if (!memory && !(await memberRead(user.id, "event/new:can-edit", (tx) => canEditPerson(tx, role, person.id), false))) {
+    redirect(returnHref);
+  }
 
   const boundCreate = createEvent.bind(null, person.id as string);
   const name = getDisplayName(person, lang);

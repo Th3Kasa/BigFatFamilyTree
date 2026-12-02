@@ -1,5 +1,8 @@
 import { notFound, redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { people as peopleTable, profiles } from "@/lib/db/schema";
+import { firstOrNull, memberRead } from "@/lib/data/read";
+import { nameColumns } from "@/lib/data/people";
 import { getSessionUser } from "@/lib/auth/session";
 import { getLang } from "@/lib/lang/server";
 import { getDisplayName } from "@/lib/utils";
@@ -14,32 +17,44 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function EditPersonPage({ params }: Props) {
   const { id } = await params;
-  const [supabase, lang] = await Promise.all([createClient(), getLang()]);
+  const [lang, user] = await Promise.all([getLang(), getSessionUser()]);
+  const uid = user?.id;
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  const personQuery = UUID_RE.test(id)
-    ? supabase.from("people").select("*").eq("id", id).is("deleted_at", null).single()
-    : supabase.from("people").select("*").eq("slug", id).is("deleted_at", null).single();
+  const match = UUID_RE.test(id) ? eq(peopleTable.id, id) : eq(peopleTable.slug, id);
 
-  const [{ data: person }, { data: people }] = await Promise.all([
-    personQuery,
-    supabase
-      .from("people")
-      .select("id, given_en, given_ar, family_name_en, family_name_ar")
-      .is("deleted_at", null)
-      .order("given_en"),
+  const [person, people] = await Promise.all([
+    memberRead(
+      uid,
+      "person/edit:person",
+      async (tx) => firstOrNull(await tx.select().from(peopleTable).where(and(match, isNull(peopleTable.deleted_at))).limit(2)),
+      null,
+    ),
+    memberRead(
+      uid,
+      "person/edit:people",
+      (tx) => tx.select(nameColumns).from(peopleTable).where(isNull(peopleTable.deleted_at)).orderBy(asc(peopleTable.given_en)),
+      null,
+    ),
   ]);
 
+  // Signed out, the person can't be read (RLS), so this is a 404 before the
+  // sign-in redirect below, as it always was.
   if (!person) notFound();
 
   // Only people in the member's close family can be edited (RLS enforces it too).
-  const user = await getSessionUser();
   if (!user) redirect("/login");
-  const { data: viewer } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
-  if (!(await canEditPerson(supabase, (viewer as { role?: string } | null)?.role, person.id))) {
+  const viewer = await memberRead(
+    uid,
+    "person/edit:role",
+    async (tx, me) => firstOrNull(await tx.select({ role: profiles.role }).from(profiles).where(eq(profiles.id, me)).limit(2)),
+    null,
+  );
+  const canEdit = await memberRead(uid, "person/edit:can-edit", (tx) => canEditPerson(tx, viewer?.role, person.id), false);
+  if (!canEdit) {
     redirect(`/person/${encodeURIComponent(person.slug ?? person.id)}`);
   }
-  const personWithPhoto = (await withSignedPhotos(supabase, [person]))[0];
+  const personWithPhoto = (await withSignedPhotos(null, [person]))[0];
 
   const updateThisPerson = updatePerson.bind(null, person.id);
   const name = getDisplayName(person, lang);
