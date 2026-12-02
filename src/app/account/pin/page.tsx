@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getLang } from "@/lib/lang/server";
 import { createClient } from "@/lib/supabase/server";
+import { getAccountUser } from "@/lib/auth/session";
 import Link from "next/link";
 import { hasRealEmail } from "@/lib/auth/pin-setup";
 import { ChangePinForm } from "@/components/auth/ChangePinForm";
@@ -14,9 +15,7 @@ export default async function ChangePinPage() {
   const lang = await getLang();
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getAccountUser();
   if (!user) redirect("/login?next=/account/pin");
   // Only PIN accounts have a PIN (app_metadata can't be edited by the member).
   if (user.app_metadata?.login !== "pin") redirect("/");

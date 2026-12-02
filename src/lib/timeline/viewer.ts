@@ -1,5 +1,6 @@
 import "server-only";
 import type { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { isApproved } from "@/lib/members/approval";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -16,9 +17,7 @@ export type Viewer = {
 
 /** The signed-in member, with what the timeline needs to know about them. Null when signed out. */
 export async function getViewer(supabase: Client): Promise<Viewer | null> {
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user) return null;
   const { data: p } = await supabase
     .from("profiles")

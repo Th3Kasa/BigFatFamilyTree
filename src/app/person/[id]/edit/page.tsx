@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { getLang } from "@/lib/lang/server";
 import { getDisplayName } from "@/lib/utils";
 import { updatePerson } from "@/lib/actions/people";
@@ -32,9 +33,7 @@ export default async function EditPersonPage({ params }: Props) {
   if (!person) notFound();
 
   // Only people in the member's close family can be edited (RLS enforces it too).
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user) redirect("/login");
   const { data: viewer } = await supabase.from("profiles").select("role").eq("id", user.id).maybeSingle();
   if (!(await canEditPerson(supabase, (viewer as { role?: string } | null)?.role, person.id))) {

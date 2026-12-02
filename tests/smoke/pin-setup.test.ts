@@ -71,13 +71,16 @@ describe("session freshness", () => {
     expect(isFreshSignIn(new Date(NOW + 60_000).toISOString(), NOW, SETUP_FRESH_SESSION_MS)).toBe(false);
   });
   it("email-link sign-in within 15 minutes counts; password/PIN sign-in never does", () => {
-    const secs = (msAgo: number) => Math.floor((NOW - msAgo) / 1000);
-    expect(hasRecentEmailLinkSignIn([{ method: "otp", timestamp: secs(60_000) }], NOW, RECOVER_LINK_WINDOW_MS)).toBe(true);
-    expect(hasRecentEmailLinkSignIn([{ method: "recovery", timestamp: secs(60_000) }], NOW, RECOVER_LINK_WINDOW_MS)).toBe(true);
-    expect(hasRecentEmailLinkSignIn([{ method: "otp", timestamp: secs(16 * 60_000) }], NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
-    expect(hasRecentEmailLinkSignIn([{ method: "password", timestamp: secs(1000) }], NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
+    const ago = (ms: number) => new Date(NOW - ms);
+    expect(hasRecentEmailLinkSignIn({ authMethod: "magic_link", createdAt: ago(60_000) }, NOW, RECOVER_LINK_WINDOW_MS)).toBe(true);
+    expect(hasRecentEmailLinkSignIn({ authMethod: "magic_link", createdAt: ago(60_000).toISOString() }, NOW, RECOVER_LINK_WINDOW_MS)).toBe(true);
+    expect(hasRecentEmailLinkSignIn({ authMethod: "magic_link", createdAt: ago(16 * 60_000) }, NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
+    expect(hasRecentEmailLinkSignIn({ authMethod: "password", createdAt: ago(1000) }, NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
+    expect(hasRecentEmailLinkSignIn({ authMethod: "pin", createdAt: ago(1000) }, NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
+    expect(hasRecentEmailLinkSignIn({ authMethod: null, createdAt: ago(1000) }, NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
+    expect(hasRecentEmailLinkSignIn({ authMethod: "magic_link", createdAt: ago(-60_000) }, NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
+    expect(hasRecentEmailLinkSignIn({ authMethod: "magic_link", createdAt: "nope" }, NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
     expect(hasRecentEmailLinkSignIn(undefined, NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
-    expect(hasRecentEmailLinkSignIn([{ method: "otp" }], NOW, RECOVER_LINK_WINDOW_MS)).toBe(false);
   });
 });
 

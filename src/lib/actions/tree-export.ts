@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { fetchBirthOrders, withBirthOrder } from "@/lib/people/birth-order";
 import { TREE_COLUMNS } from "@/lib/people/tree-columns";
 import { withSignedPhotos } from "@/lib/storage/photos";
@@ -21,7 +22,7 @@ export type TreeExportData =
  */
 export async function loadTreeForExport(): Promise<TreeExportData> {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user) return { ok: false, reason: "failed" };
 
   const { data: profile, error: profileError } = await supabase.from("profiles").select("person_id").eq("id", user.id).maybeSingle();

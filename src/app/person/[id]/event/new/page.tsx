@@ -3,6 +3,7 @@ import { withSignedPhotos } from "@/lib/storage/photos";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { getLang } from "@/lib/lang/server";
 import { getDisplayName } from "@/lib/utils";
 import { createEvent } from "@/lib/actions/events";
@@ -29,7 +30,7 @@ export default async function NewEventPage({
   const memory = sp.kind === "memory";
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user) redirect("/login");
 
   // Viewers cannot author events (RLS enforces this too — this is UX).

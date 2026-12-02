@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getLang } from "@/lib/lang/server";
 import { createClient } from "@/lib/supabase/server";
+import { getCurrentSession } from "@/lib/auth/session";
 import { SetUpPinForm } from "@/components/auth/SetUpPinForm";
 import { cardClass, displayFont, pill } from "@/components/members/primitives";
 import {
@@ -11,7 +12,6 @@ import {
   RECOVER_LINK_WINDOW_MS,
   SETUP_FRESH_SESSION_MS,
   splitName,
-  type AmrEntry,
 } from "@/lib/auth/pin-setup";
 import { cn } from "@/lib/utils";
 
@@ -22,9 +22,8 @@ export default async function SetUpPinPage() {
   const lang = await getLang();
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const current = await getCurrentSession();
+  const user = current?.user ?? null;
   if (!user) redirect("/login?next=/account/pin/setup");
 
   const { data: profile } = await supabase
@@ -48,11 +47,10 @@ export default async function SetUpPinPage() {
   const now = Date.now();
   let allowed: boolean;
   if (mode === "convert") {
-    allowed = isFreshSignIn(user.last_sign_in_at, now, SETUP_FRESH_SESSION_MS);
+    // "Signed in recently" = this session started within 24 hours.
+    allowed = isFreshSignIn(current?.session.createdAt.toISOString(), now, SETUP_FRESH_SESSION_MS);
   } else {
-    const { data } = await supabase.auth.getClaims();
-    const amr = (data?.claims as { amr?: AmrEntry[] } | undefined)?.amr;
-    allowed = hasRecentEmailLinkSignIn(amr, now, RECOVER_LINK_WINDOW_MS);
+    allowed = hasRecentEmailLinkSignIn(current?.session, now, RECOVER_LINK_WINDOW_MS);
   }
 
   const { firstName, lastName } = splitName(profile);

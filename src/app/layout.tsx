@@ -3,6 +3,7 @@ import { Inter, Fraunces, IBM_Plex_Sans_Arabic } from "next/font/google";
 import "./globals.css";
 import { getLang } from "@/lib/lang/server";
 import { createClient } from "@/lib/supabase/server";
+import { getAccountUser } from "@/lib/auth/session";
 import { CommandProvider } from "@/components/providers/command-provider";
 import { fetchEditableScope } from "@/lib/people/edit-scope";
 import { AppShell } from "@/components/shell/AppShell";
@@ -51,9 +52,7 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const lang = await getLang();
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getAccountUser();
 
   const { data: profile } = user
     ? await supabase.from("profiles").select("role, approved_at").eq("id", user.id).single()

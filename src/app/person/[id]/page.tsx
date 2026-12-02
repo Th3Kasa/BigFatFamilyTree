@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, PenLine, Plus, UserPen, Waypoints } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { getLang, type Lang } from "@/lib/lang/server";
 import { deletePerson } from "@/lib/actions/people";
 import { createRelationship } from "@/lib/actions/relationships";
@@ -106,7 +107,7 @@ export default async function PersonPage({ params, searchParams }: Props) {
   const personId = person.id as string;
   const ref = encodeURIComponent((person.slug as string | null) ?? personId);
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   const [{ data: viewerProfile }, { data: events }, { data: peopleRows }, { data: relRows }, birthOrders, viewer, photosEnabled] = await Promise.all([
     user ? supabase.from("profiles").select("role").eq("id", user.id).single() : Promise.resolve({ data: null }),
     supabase.from("events").select("*").eq("person_id", personId),

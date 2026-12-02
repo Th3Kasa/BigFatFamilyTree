@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { CircleUserRound, KeyRound, LogOut, Shield, Sparkles, UserCheck, type LucideIcon } from "lucide-react";
 import { shell } from "@/lib/client/shell-store";
-import type { User as SupabaseUser } from "@supabase/supabase-js";
+import type { AccountUser } from "@/lib/auth/account-user";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,7 +22,7 @@ import { accountAvatar } from "@/lib/members/account-avatar";
 import { useCurrentPerson } from "@/components/providers/current-person-provider";
 
 interface UserMenuProps {
-  user: SupabaseUser;
+  user: AccountUser;
   role?: string;
   lang: Lang;
   /** "avatar" for the top bar, "tab" for the mobile bottom bar's "Me" tab. */
@@ -37,7 +37,7 @@ const ROLE_LABELS: Record<string, { en: string; ar: string }> = {
   viewer: { en: "Family member", ar: "فرد من العائلة" },
 };
 
-function UserAvatar({ user, size }: { user: SupabaseUser; size: "sm" | "md" }) {
+function UserAvatar({ user, size }: { user: AccountUser; size: "sm" | "md" }) {
   const { photo, initials } = accountAvatar(user, useCurrentPerson());
   const tone = avatarTone(user.id);
   return (
@@ -59,7 +59,7 @@ function UserAvatar({ user, size }: { user: SupabaseUser; size: "sm" | "md" }) {
 }
 
 /** What the account menu shows, shared by the desktop dropdown and the phone sheet. */
-function useAccountDetails(user: SupabaseUser, role: string | undefined, lang: Lang) {
+function useAccountDetails(user: AccountUser, role: string | undefined, lang: Lang) {
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
   // Accounts made with the family PIN have a PIN to change (app_metadata is server-set).
   const isPinAccount = user.app_metadata?.login === "pin";

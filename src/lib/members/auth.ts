@@ -1,5 +1,6 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 
 export type AdminContext = {
   supabase: Awaited<ReturnType<typeof createClient>>;
@@ -15,9 +16,7 @@ export type AdminContext = {
  */
 export async function getAdminContext(): Promise<AdminContext | null> {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user) return null;
 
   const { data: profile } = await supabase
@@ -41,8 +40,6 @@ export async function getSignedInUserId(): Promise<{
   userId: string;
 } | null> {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   return user ? { supabase, userId: user.id } : null;
 }

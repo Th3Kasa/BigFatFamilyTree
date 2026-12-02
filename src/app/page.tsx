@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Network, UserPlus } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
 import { redirect } from "next/navigation";
 import { getLang, type Lang } from "@/lib/lang/server";
 import { buildGraphElements } from "@/lib/graph/transform";
@@ -83,7 +84,7 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   const [supabase, lang, params] = await Promise.all([createClient(), getLang(), searchParams]);
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getSessionUser();
 
   // Signed-out visitors get the landing page and NOTHING else: no queries, no
   // service client, no family data. A deep link (/?from=…&to=…) goes to sign-in
