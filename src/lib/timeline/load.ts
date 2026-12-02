@@ -1,39 +1,61 @@
 import "server-only";
-import type { createClient } from "@/lib/supabase/server";
+import { asc, eq, inArray } from "drizzle-orm";
+import type { Tx } from "@/lib/db/client";
+import { inSavepoint } from "@/lib/db/result";
+import { postComments, postHearts, postMedia, postTags, posts } from "@/lib/db/schema";
 import type { VideoProvider } from "@/lib/media/video";
 import type { TimelinePost } from "./types";
-
-type Client = Awaited<ReturnType<typeof createClient>>;
 
 const isProvider = (v: string | null): v is VideoProvider => v === "youtube" || v === "facebook" || v === "instagram";
 
 /**
  * Everything on a person's timeline: posts on their profile plus posts on
  * other profiles they're tagged in, with photos, tags, hearts and comments.
- * Read with the member's own session (RLS). `available` is false when the
- * timeline tables don't exist yet (migration not applied), so the page can
- * still render.
+ * `tx` is the member's own transaction (withUser), so RLS decides what they
+ * see. `available` is false when the posts or tags can't be read (e.g. the
+ * timeline tables don't exist), so the page can still render. Every read is a
+ * savepoint: a failure leaves the caller's transaction usable, and a failed
+ * detail read (photos, tags, hearts, comments) shows as none, as before.
  */
-export async function loadTimeline(supabase: Client, personId: string, viewerId: string | null): Promise<{ available: boolean; posts: TimelinePost[] }> {
-  const [own, tagged] = await Promise.all([
-    supabase.from("posts").select("*").eq("person_id", personId),
-    supabase.from("post_tags").select("post_id").eq("person_id", personId),
-  ]);
+export async function loadTimeline(tx: Tx, personId: string, viewerId: string | null): Promise<{ available: boolean; posts: TimelinePost[] }> {
+  const own = await inSavepoint(tx, (sp) => sp.select().from(posts).where(eq(posts.person_id, personId)));
+  const tagged = await inSavepoint(tx, (sp) => sp.select({ post_id: postTags.post_id }).from(postTags).where(eq(postTags.person_id, personId)));
   if (own.error || tagged.error) return { available: false, posts: [] };
 
-  const ownIds = new Set((own.data ?? []).map((p) => p.id));
-  const extraIds = (tagged.data ?? []).map((t) => t.post_id).filter((id) => !ownIds.has(id));
-  const extra = extraIds.length ? await supabase.from("posts").select("*").in("id", extraIds) : { data: [] };
-  const rows = [...(own.data ?? []), ...(extra.data ?? [])];
+  const ownIds = new Set(own.data.map((p) => p.id));
+  const extraIds = tagged.data.map((t) => t.post_id).filter((id) => !ownIds.has(id));
+  const extra = extraIds.length ? await inSavepoint(tx, (sp) => sp.select().from(posts).where(inArray(posts.id, extraIds))) : { data: [] };
+  const rows = [...own.data, ...(extra.data ?? [])];
   if (rows.length === 0) return { available: true, posts: [] };
 
   const ids = rows.map((p) => p.id);
-  const [media, tags, hearts, comments] = await Promise.all([
-    supabase.from("post_media").select("id, post_id, position, width, height").in("post_id", ids).order("position"),
-    supabase.from("post_tags").select("post_id, person_id").in("post_id", ids),
-    supabase.from("post_hearts").select("post_id, user_id").in("post_id", ids),
-    supabase.from("post_comments").select("id, post_id, author_id, author_name, body, created_at").in("post_id", ids).order("created_at"),
-  ]);
+  const media = await inSavepoint(tx, (sp) =>
+    sp
+      .select({ id: postMedia.id, post_id: postMedia.post_id, position: postMedia.position, width: postMedia.width, height: postMedia.height })
+      .from(postMedia)
+      .where(inArray(postMedia.post_id, ids))
+      .orderBy(asc(postMedia.position)),
+  );
+  const tags = await inSavepoint(tx, (sp) =>
+    sp.select({ post_id: postTags.post_id, person_id: postTags.person_id }).from(postTags).where(inArray(postTags.post_id, ids)),
+  );
+  const hearts = await inSavepoint(tx, (sp) =>
+    sp.select({ post_id: postHearts.post_id, user_id: postHearts.user_id }).from(postHearts).where(inArray(postHearts.post_id, ids)),
+  );
+  const comments = await inSavepoint(tx, (sp) =>
+    sp
+      .select({
+        id: postComments.id,
+        post_id: postComments.post_id,
+        author_id: postComments.author_id,
+        author_name: postComments.author_name,
+        body: postComments.body,
+        created_at: postComments.created_at,
+      })
+      .from(postComments)
+      .where(inArray(postComments.post_id, ids))
+      .orderBy(asc(postComments.created_at)),
+  );
 
   const group = <T extends { post_id: string }>(list: T[] | null) => {
     const m = new Map<string, T[]>();
@@ -45,7 +67,7 @@ export async function loadTimeline(supabase: Client, personId: string, viewerId:
   const heartsBy = group(hearts.data);
   const commentsBy = group(comments.data);
 
-  const posts: TimelinePost[] = rows.map((p) => ({
+  const timeline: TimelinePost[] = rows.map((p) => ({
     id: p.id,
     personId: p.person_id,
     authorId: p.author_id,
@@ -64,5 +86,5 @@ export async function loadTimeline(supabase: Client, personId: string, viewerId:
     hearted: !!viewerId && (heartsBy.get(p.id) ?? []).some((h) => h.user_id === viewerId),
     comments: (commentsBy.get(p.id) ?? []).map((c) => ({ id: c.id, authorId: c.author_id, authorName: c.author_name, body: c.body, createdAt: c.created_at })),
   }));
-  return { available: true, posts };
+  return { available: true, posts: timeline };
 }
