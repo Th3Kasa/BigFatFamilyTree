@@ -1,0 +1,52 @@
+name: DB backup (Neon -> R2)
+
+# Nightly pg_dump of the production Neon database into the private, object-locked
+# R2 bucket (3-2-1-1-0: Neon's own history + this off-platform copy; the lock
+# makes the copy immutable for 30 days; the restore check below makes it "0 errors").
+#
+# Runs on the default branch only (schedule). The push trigger on ops/db-backup
+# exists to test the workflow before it is merged. See docs/runbooks/restore.md.
+# Never uploaded as a GitHub artifact: the dump holds personal data.
+on:
+  schedule:
+    - cron: "17 17 * * *" # 03:17 Sydney (AEDT), off the hour to avoid the queue
+  push:
+    branches: [ops/db-backup]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: db-backup
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Dump, verify, upload
+        env:
+          NEON_BACKUP_URL: ${{ secrets.NEON_BACKUP_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BACKUP_BUCKET: ${{ secrets.R2_BACKUP_BUCKET }}
+        run: bash ops/backup/run.sh
