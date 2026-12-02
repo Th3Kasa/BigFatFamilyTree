@@ -1,0 +1,250 @@
+import "server-only";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { nextCookies } from "better-auth/next-js";
+import { magicLink } from "better-auth/plugins/magic-link";
+import { eq } from "drizzle-orm";
+import { env } from "@/lib/env";
+import { serviceDbForAuth, withService } from "@/lib/db/service";
+import { account, profiles, session, user, verification } from "@/lib/db/schema";
+import { hashPassword, isLegacyBcryptHash, verifyStoredPassword } from "@/lib/auth/password";
+import { sendAuthEmail } from "@/lib/auth/emails";
+import { isPlaceholderEmail, updatePasswordRedirect } from "@/lib/auth/pin-setup";
+
+// Better Auth: the one place sessions are created and checked.
+//
+//  * Its four tables (user, session, account, verification) are reached only
+//    through app_service (lib/db/service.ts serviceDbForAuth); the member roles
+//    have no privileges on them.
+//  * Sessions live in the database, 30 days, extended once a day while used;
+//    the cookie is httpOnly, SameSite=Lax and Secure in production. A signed
+//    5-minute cookie cache spares the middleware a query per request; server
+//    code that decides anything reads the database (lib/auth/session.ts).
+//  * Passwords: new hashes are scrypt; bcrypt hashes imported from Supabase are
+//    verified with bcryptjs and rehashed to scrypt after a successful sign-in.
+//  * Public sign-up is off: accounts are made only by the family-PIN join, an
+//    admin invitation or the first-admin bootstrap, all server-side.
+//  * Better Auth's own rate limiter is off: the Upstash limits in lib/ratelimit
+//    (middleware + PIN flows) stay the single source of truth.
+
+/** 30 days. */
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
+/** A session in use is extended at most once a day. */
+export const SESSION_UPDATE_AGE_SECONDS = 60 * 60 * 24;
+/** Sign-in links and password-reset links: one hour (the old Supabase emails said so). */
+export const EMAIL_LINK_TTL_SECONDS = 60 * 60;
+
+export type AuthMethod = "password" | "pin" | "magic_link";
+
+// Set only by lib/auth/pin-session.ts around its own server-side sign-in, so a
+// session can be marked "pin". Nothing a browser sends can set it.
+const pinSignIn = new AsyncLocalStorage<true>();
+
+/** Run a server-side email+password sign-in that is really a PIN sign-in. */
+export function runAsPinSignIn<T>(fn: () => Promise<T>): Promise<T> {
+  return pinSignIn.run(true, fn);
+}
+
+/**
+ * How a session was started, recorded in session.auth_method (it replaces the
+ * JWT `amr` claim Supabase had). Only "magic_link" counts as an email-link
+ * sign-in (lib/auth/pin-setup.ts hasRecentEmailLinkSignIn).
+ */
+export function authMethodFor(path: string | undefined, isPin: boolean): AuthMethod | null {
+  if (path === "/sign-in/email") return isPin ? "pin" : "password";
+  if (path === "/magic-link/verify") return "magic_link";
+  return null;
+}
+
+/** The origins Better Auth accepts callback URLs and requests from. */
+export function trustedOriginsFrom(...urls: Array<string | null | undefined>): string[] {
+  const out = new Set<string>();
+  for (const raw of urls) {
+    const v = raw?.trim();
+    if (!v) continue;
+    try {
+      const u = new URL(v);
+      if (u.protocol === "https:" || u.protocol === "http:") out.add(u.origin);
+    } catch {
+      /* not a URL: ignored */
+    }
+  }
+  return [...out];
+}
+
+/**
+ * May this account sign in with (and set) an email password? Not a PIN account:
+ * its password is derived from its PIN, and a new email password would silently
+ * replace it. Admins with a real email are the exception (they never sign in by
+ * PIN). Unknown accounts and read failures answer false.
+ */
+export async function passwordSignInAllowed(userId: string): Promise<boolean> {
+  try {
+    const row = await withService(null, async (tx) => {
+      const [p] = await tx
+        .select({ loginMethod: profiles.login_method, role: profiles.role, isSuperAdmin: profiles.is_super_admin })
+        .from(profiles)
+        .where(eq(profiles.id, userId))
+        .limit(1);
+      const [u] = await tx.select({ email: user.email }).from(user).where(eq(user.id, userId)).limit(1);
+      return p && u ? { ...p, email: u.email } : null;
+    });
+    if (!row) return false;
+    const isAdmin = row.role === "admin" || row.isSuperAdmin;
+    return updatePasswordRedirect({ login: row.loginMethod }, { email: row.email, isAdmin }) === null;
+  } catch (e) {
+    console.error("[auth] could not read the account kind:", e instanceof Error ? e.message : e);
+    return false;
+  }
+}
+
+function createAuth() {
+  const e = env();
+  const isProduction = process.env.NODE_ENV === "production";
+
+  return betterAuth({
+    appName: "BigFatFamilyTree",
+    secret: e.BETTER_AUTH_SECRET,
+    baseURL: e.BETTER_AUTH_URL,
+    basePath: "/api/auth",
+    trustedOrigins: trustedOriginsFrom(e.BETTER_AUTH_URL, e.NEXT_PUBLIC_APP_URL),
+    database: drizzleAdapter(serviceDbForAuth(), {
+      provider: "pg",
+      schema: { user, session, account, verification },
+    }),
+    // Only what the app uses; everything else Better Auth offers stays shut.
+    disabledPaths: [
+      "/sign-up/email",
+      "/change-email",
+      "/change-password",
+      "/set-password",
+      "/update-user",
+      "/delete-user",
+      "/send-verification-email",
+      "/verify-email",
+      "/list-accounts",
+      "/link-social",
+      "/unlink-account",
+      "/sign-in/social",
+    ],
+    rateLimit: { enabled: false },
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: true,
+      requireEmailVerification: false,
+      autoSignIn: false,
+      minPasswordLength: 8,
+      maxPasswordLength: 128,
+      resetPasswordTokenExpiresIn: EMAIL_LINK_TTL_SECONDS,
+      revokeSessionsOnPasswordReset: true,
+      password: {
+        hash: hashPassword,
+        verify: verifyStoredPassword,
+      },
+      async sendResetPassword({ user: target, url }) {
+        // Placeholder addresses can't receive mail, and a PIN account's password
+        // must never be replaced by an email one: no email (the reply is the same).
+        if (isPlaceholderEmail(target.email)) return;
+        if (!(await passwordSignInAllowed(target.id))) return;
+        await sendAuthEmail(target.email, "reset-password", url);
+      },
+    },
+    session: {
+      expiresIn: SESSION_TTL_SECONDS,
+      updateAge: SESSION_UPDATE_AGE_SECONDS,
+      cookieCache: { enabled: true, maxAge: 5 * 60, strategy: "compact" },
+      additionalFields: {
+        authMethod: { type: "string", required: false, input: false },
+      },
+    },
+    advanced: {
+      cookiePrefix: "bfft",
+      useSecureCookies: isProduction,
+      defaultCookieAttributes: { httpOnly: true, sameSite: "lax", secure: isProduction, path: "/" },
+      database: { generateId: () => crypto.randomUUID() },
+      ipAddress: { ipAddressHeaders: ["x-forwarded-for", "x-real-ip"] },
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          async before(newSession, ctx) {
+            return { data: { ...newSession, authMethod: authMethodFor(ctx?.path, pinSignIn.getStore() === true) } };
+          },
+        },
+      },
+    },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/reset-password") return;
+        // Defence in depth for the rule sendResetPassword already applies: a
+        // reset or invitation token can never put an email password on a PIN account.
+        const body = (ctx.body ?? {}) as { token?: unknown };
+        const query = (ctx.query ?? {}) as { token?: unknown };
+        const token = typeof body.token === "string" ? body.token : typeof query.token === "string" ? query.token : null;
+        if (!token) return;
+        const found = await ctx.context.internalAdapter.findVerificationValue(`reset-password:${token}`);
+        if (!found || found.expiresAt < new Date()) return; // Better Auth answers INVALID_TOKEN itself
+        if (!(await passwordSignInAllowed(found.value))) {
+          throw new APIError("BAD_REQUEST", {
+            code: "PIN_ACCOUNT",
+            message: "This account signs in with a PIN.",
+          });
+        }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/sign-in/email") return;
+        const signedIn = ctx.context.newSession?.user.id;
+        const password = (ctx.body as { password?: unknown } | undefined)?.password;
+        if (!signedIn || typeof password !== "string") return;
+        // First sign-in since the move from Supabase: replace the bcrypt hash.
+        // Best effort; the sign-in itself has already succeeded.
+        try {
+          const credential = await ctx.context.internalAdapter.findCredentialAccount(signedIn);
+          if (credential?.password && isLegacyBcryptHash(credential.password)) {
+            await ctx.context.internalAdapter.updatePassword(signedIn, await hashPassword(password));
+          }
+        } catch (err) {
+          console.error("[auth] bcrypt rehash failed:", err instanceof Error ? err.message : err);
+        }
+      }),
+    },
+    plugins: [
+      magicLink({
+        expiresIn: EMAIL_LINK_TTL_SECONDS,
+        disableSignUp: true,
+        storeToken: "hashed",
+        async sendMagicLink({ email, url }, ctx) {
+          // Only existing accounts with a real address get a link; the reply is
+          // the same either way, so the form never reveals who has an account.
+          if (isPlaceholderEmail(email)) return;
+          const internal = ctx?.context.internalAdapter ?? (await getAuth().$context).internalAdapter;
+          const found = await internal.findUserByEmail(email.toLowerCase());
+          if (!found) return;
+          await sendAuthEmail(found.user.email, "magic-link", url);
+        },
+      }),
+      // Must be last: lets server actions that call auth.api set the session cookie.
+      nextCookies(),
+    ],
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;
+
+let instance: Auth | null = null;
+
+/** The Better Auth instance (built on first use, so a build never needs the secrets). */
+export function getAuth(): Auth {
+  instance ??= createAuth();
+  return instance;
+}
+
+/** Better Auth's internals (password hashing, adapter): server-side account work only. */
+export async function authContext() {
+  return getAuth().$context;
+}
+
+/** The same scrypt Better Auth uses; for server-side password writes. */
+export { hashPassword, verifyStoredPassword };
