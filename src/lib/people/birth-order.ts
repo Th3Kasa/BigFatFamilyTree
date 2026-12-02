@@ -1,21 +1,24 @@
-import type { createClient } from "@/lib/supabase/server";
-
-type Supabase = Awaited<ReturnType<typeof createClient>>;
+import { and, isNotNull, isNull } from "drizzle-orm";
+import type { Tx } from "@/lib/db/client";
+import { inSavepoint } from "@/lib/db/result";
+import { people } from "@/lib/db/schema";
 
 /**
  * Birth order set by hand (people.birth_order), as id → position (1 = oldest).
- * Fetched on its own so the pages keep working, with the old name/date order,
- * if the birth_order migration has not been applied yet: any error yields an
- * empty map instead of failing the whole people query.
+ * Read on its own (in a savepoint of the caller's transaction) so the pages keep
+ * working, with the old name/date order, if the birth_order column is missing:
+ * any error yields an empty map instead of failing the whole people query, and
+ * leaves the caller's transaction usable.
  */
-export async function fetchBirthOrders(supabase: Supabase): Promise<Map<string, number>> {
-  try {
-    const { data, error } = await supabase.from("people").select("id, birth_order").not("birth_order", "is", null).is("deleted_at", null);
-    if (error || !data) return new Map();
-    return new Map(data.flatMap((r) => (r.birth_order == null ? [] : [[r.id, r.birth_order] as const])));
-  } catch {
-    return new Map();
-  }
+export async function fetchBirthOrders(tx: Tx): Promise<Map<string, number>> {
+  const { data } = await inSavepoint(tx, (sp) =>
+    sp
+      .select({ id: people.id, birth_order: people.birth_order })
+      .from(people)
+      .where(and(isNotNull(people.birth_order), isNull(people.deleted_at))),
+  );
+  if (!data) return new Map();
+  return new Map(data.flatMap((r) => (r.birth_order == null ? [] : [[r.id, r.birth_order] as const])));
 }
 
 /** Attach birth_order (null when not set) to each person row. */
