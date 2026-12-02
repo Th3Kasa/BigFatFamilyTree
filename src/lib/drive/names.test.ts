@@ -2,7 +2,7 @@ import "server-only";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => ({}) }));
+vi.mock("@/lib/db/service", () => ({ withService: vi.fn() }));
 const { safeFileName } = await import("./client");
 
 describe("Drive file and folder names", () => {

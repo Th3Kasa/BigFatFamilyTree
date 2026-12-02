@@ -1,5 +1,8 @@
 import "server-only";
-import { createServiceClient } from "@/lib/supabase/service";
+import { eq } from "drizzle-orm";
+import { attempt, type DbResult } from "@/lib/db/result";
+import { driveConnection } from "@/lib/db/schema";
+import { withService, type Tx } from "@/lib/db/service";
 import { decryptToken, encryptToken } from "./crypto";
 
 // Google Drive storage for timeline photos.
@@ -21,6 +24,19 @@ const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 const FOLDER_NAME = "Big Fat Family Tree";
 
 type Config = { clientId: string; clientSecret: string; key: string };
+
+/**
+ * The single drive_connection row (id = 1) is server-only (members have no
+ * access to it), so it is read and written with the service role. Each call is
+ * its own short transaction, never held open across a Google request, and
+ * reports errors as { data: null, error } the way the old client did.
+ * `actorId` is the admin doing it, when there is one (audit triggers).
+ */
+function connectionDb<T>(fn: (tx: Tx) => Promise<T>, actorId: string | null = null): Promise<DbResult<T>> {
+  return attempt(() => withService(actorId, fn));
+}
+
+const theRow = eq(driveConnection.id, 1);
 
 /** OAuth client and token key from the environment, or null when Drive isn't set up. */
 export function driveConfig(): Config | null {
@@ -126,8 +142,11 @@ export async function completeConnection(code: string, redirectUri: string, admi
   if (!tokens.scope?.split(" ").includes(SCOPE)) throw new DriveError("Drive permission wasn't granted. Please tick the Drive box when connecting.", 400);
 
   // Reconnecting the same account keeps using its existing folder.
-  const db = createServiceClient();
-  const { data: previous } = await db.from("drive_connection").select("root_folder_id").eq("id", 1).maybeSingle();
+  const { data: prevRows } = await connectionDb(
+    (tx) => tx.select({ root_folder_id: driveConnection.root_folder_id }).from(driveConnection).where(theRow).limit(1),
+    adminId,
+  );
+  const previous = prevRows?.[0];
   let folderId: string | null = null;
   if (previous?.root_folder_id && /^[A-Za-z0-9_-]{10,200}$/.test(previous.root_folder_id)) {
     try {
@@ -148,24 +167,30 @@ export async function completeConnection(code: string, redirectUri: string, admi
   }
 
   const email = emailFromIdToken(tokens.id_token);
-  const { error } = await db.from("drive_connection").upsert({
-    id: 1,
+  const row = {
     refresh_token_enc: encryptToken(tokens.refresh_token, cfg.key),
     google_email: email,
     root_folder_id: folderId,
     connected_by: adminId,
     connected_at: new Date().toISOString(),
-  });
+  };
+  const { error } = await connectionDb(
+    (tx) => tx.insert(driveConnection).values({ id: 1, ...row }).onConflictDoUpdate({ target: driveConnection.id, set: row }),
+    adminId,
+  );
   if (error) throw new DriveError("Couldn't save the Drive connection.", 500);
   cached = null;
   return { email };
 }
 
 /** Forget the connection and revoke Google's permission. */
-export async function disconnect(): Promise<void> {
+export async function disconnect(actorId: string | null = null): Promise<void> {
   const cfg = driveConfig();
-  const db = createServiceClient();
-  const { data } = await db.from("drive_connection").select("refresh_token_enc").eq("id", 1).maybeSingle();
+  const { data: rows } = await connectionDb(
+    (tx) => tx.select({ refresh_token_enc: driveConnection.refresh_token_enc }).from(driveConnection).where(theRow).limit(1),
+    actorId,
+  );
+  const data = rows?.[0];
   if (data && cfg) {
     try {
       const token = decryptToken(data.refresh_token_enc, cfg.key);
@@ -174,7 +199,7 @@ export async function disconnect(): Promise<void> {
       // Best effort: the row is removed either way.
     }
   }
-  await db.from("drive_connection").delete().eq("id", 1);
+  await connectionDb((tx) => tx.delete(driveConnection).where(theRow), actorId);
   cached = null;
 }
 
@@ -186,8 +211,14 @@ let cached: Connection | null = null;
 async function connection(): Promise<Connection> {
   const cfg = driveConfig();
   if (!cfg) throw new DriveError("Google Drive isn't set up yet.", 503);
-  const db = createServiceClient();
-  const { data, error } = await db.from("drive_connection").select("refresh_token_enc, root_folder_id").eq("id", 1).maybeSingle();
+  const { data: rows, error } = await connectionDb((tx) =>
+    tx
+      .select({ refresh_token_enc: driveConnection.refresh_token_enc, root_folder_id: driveConnection.root_folder_id })
+      .from(driveConnection)
+      .where(theRow)
+      .limit(1),
+  );
+  const data = rows?.[0];
   if (error || !data) throw new DriveError("Google Drive isn't connected yet. An admin can connect it on the admin page.", 503, true);
   if (cached && cached.stored === data.refresh_token_enc && cached.expires > Date.now() + 60_000) return cached;
   const tokens = await tokenRequest({
@@ -226,12 +257,8 @@ async function driveFetch(token: string, url: string, init: RequestInit & { time
 /** Cheap check for pages: is Drive set up and connected? (Doesn't call Google.) */
 export async function driveReady(): Promise<boolean> {
   if (!driveConfig()) return false;
-  try {
-    const { data } = await createServiceClient().from("drive_connection").select("id").eq("id", 1).maybeSingle();
-    return !!data;
-  } catch {
-    return false;
-  }
+  const { data } = await connectionDb((tx) => tx.select({ id: driveConnection.id }).from(driveConnection).where(theRow).limit(1));
+  return !!data?.[0];
 }
 
 export type DriveStatus =
@@ -243,8 +270,14 @@ export type DriveStatus =
 /** For the admin page: is Drive set up, connected and working? */
 export async function driveStatus(): Promise<DriveStatus> {
   if (!driveConfig()) return { state: "not-configured" };
-  const db = createServiceClient();
-  const { data } = await db.from("drive_connection").select("google_email, connected_at").eq("id", 1).maybeSingle();
+  const { data: rows } = await connectionDb((tx) =>
+    tx
+      .select({ google_email: driveConnection.google_email, connected_at: driveConnection.connected_at })
+      .from(driveConnection)
+      .where(theRow)
+      .limit(1),
+  );
+  const data = rows?.[0];
   if (!data) return { state: "not-connected" };
   try {
     await connection();

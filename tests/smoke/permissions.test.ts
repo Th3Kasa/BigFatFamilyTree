@@ -219,12 +219,14 @@ describe("the service-role key stays on the server", () => {
     return out;
   }
 
-  const files = ["src/app", "src/components", "src/lib"].flatMap((d) => walk(path.join(root, d)));
-  const users = files.filter((f) => /createServiceClient|SUPABASE_SERVICE_ROLE_KEY/.test(readFileSync(f, "utf8")));
-
-  it("walks the source tree (a wrong root must not pass vacuously)", () => {
-    expect(files.length).toBeGreaterThan(0);
-  });
+  const files = ["app", "components", "lib"].flatMap((d) => walk(path.join(root, d)));
+  // The privileged door is lib/db/service.ts now (app_service, BYPASSRLS; it replaced
+  // Supabase's service-role client): every module that opens it, or names its URL.
+  // Tests that mock it are never bundled, so they are not counted.
+  const users = files.filter((f) =>
+    !/\.test\.tsx?$/.test(f) &&
+    /createServiceClient|SUPABASE_SERVICE_ROLE_KEY|@\/lib\/db\/service|DATABASE_URL_SERVICE/.test(readFileSync(f, "utf8")),
+  );
 
   it("finds the modules that use it", () => {
     expect(users.length).toBeGreaterThan(0);
@@ -244,7 +246,7 @@ describe("the service-role key stays on the server", () => {
     const clients = files.filter((f) => /^\s*["']use client["']/m.test(readFileSync(f, "utf8")));
     for (const f of clients) {
       const src = readFileSync(f, "utf8");
-      expect(src, path.relative(root, f)).not.toMatch(/supabase\/service|members\/account-admin|notify\/email/);
+      expect(src, path.relative(root, f)).not.toMatch(/supabase\/service|db\/service|members\/account-admin|notify\/email/);
     }
   });
 

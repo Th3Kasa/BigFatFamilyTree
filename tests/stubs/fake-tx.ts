@@ -15,13 +15,15 @@ export function pgFailure(code = "42P01", message = "relation does not exist", h
 
 export function scriptedTx(opts: {
   reads?: Record<string, Answer[]>;
+  /** Consume `reads` in place (one script across several transactions) instead of a copy. */
+  shareQueues?: boolean;
   sql?: Array<[RegExp, Answer]>;
   /** Turns a Drizzle SQL object into text (pass `(q) => new PgDialect().sqlToQuery(q)`). */
   render: (q: unknown) => { sql: string; params: unknown[] };
 }) {
   const reads: string[] = [];
   const executed: { sql: string; params: unknown[] }[] = [];
-  const queues = Object.fromEntries(Object.entries(opts.reads ?? {}).map(([k, v]) => [k, [...v]]));
+  const queues = opts.shareQueues ? (opts.reads ?? {}) : Object.fromEntries(Object.entries(opts.reads ?? {}).map(([k, v]) => [k, [...v]]));
 
   const settle = (a: Answer | undefined) => (a instanceof Error ? Promise.reject(a) : Promise.resolve(a ?? []));
   const next = (table: string) => {

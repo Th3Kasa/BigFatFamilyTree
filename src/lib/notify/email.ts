@@ -1,5 +1,8 @@
 import "server-only";
-import { createServiceClient } from "@/lib/supabase/service";
+import { eq } from "drizzle-orm";
+import { attempt } from "@/lib/db/result";
+import { people, profiles } from "@/lib/db/schema";
+import { withService, type Tx } from "@/lib/db/service";
 import { getDisplayName } from "@/lib/utils";
 import { EMAIL_FROM, approvedEmail, newRequestEmail, newSuggestionEmail, type EmailPayload } from "./payloads";
 
@@ -45,39 +48,54 @@ async function safely(fn: () => Promise<void>): Promise<void> {
   }
 }
 
-type Svc = ReturnType<typeof createServiceClient>;
-
-async function adminEmails(svc: Svc): Promise<string[]> {
-  const { data } = await svc.from("profiles").select("email").eq("role", "admin");
-  return (data ?? []).map((r) => r.email).filter((e): e is string => !!e);
+/**
+ * One read with the service role, in its own transaction (as each supabase-js
+ * request was). Server-only lookups of admins' and members' addresses, which
+ * members can't read themselves. A failure gives null, as `data` was before.
+ */
+async function serviceRead<T>(fn: (tx: Tx) => Promise<T>): Promise<T | null> {
+  return (await attempt(() => withService(null, fn))).data;
 }
 
-async function memberName(svc: Svc, profileId: string): Promise<string> {
-  const { data } = await svc
-    .from("profiles")
-    .select("full_name, display_name, email")
-    .eq("id", profileId)
-    .maybeSingle();
+async function adminEmails(): Promise<string[]> {
+  const rows = await serviceRead((tx) => tx.select({ email: profiles.email }).from(profiles).where(eq(profiles.role, "admin")));
+  return (rows ?? []).map((r) => r.email).filter((e): e is string => !!e);
+}
+
+async function memberName(profileId: string): Promise<string> {
+  const rows = await serviceRead((tx) =>
+    tx
+      .select({ full_name: profiles.full_name, display_name: profiles.display_name, email: profiles.email })
+      .from(profiles)
+      .where(eq(profiles.id, profileId))
+      .limit(1),
+  );
+  const data = rows?.[0];
   return data?.full_name ?? data?.display_name ?? data?.email?.split("@")[0] ?? "";
 }
 
 /** A new link request: tell every admin. */
 export function notifyAdminsOfRequest(input: { profileId: string; personId: string | null }): Promise<void> {
   return safely(async () => {
-    const svc = createServiceClient();
     let claimedPerson: string | null = null;
-    if (input.personId) {
-      const { data } = await svc
-        .from("people")
-        .select("given_en, given_ar, family_name_en, family_name_ar")
-        .eq("id", input.personId)
-        .maybeSingle();
+    const personId = input.personId;
+    if (personId) {
+      const rows = await serviceRead((tx) =>
+        tx
+          .select({
+            given_en: people.given_en,
+            given_ar: people.given_ar,
+            family_name_en: people.family_name_en,
+            family_name_ar: people.family_name_ar,
+          })
+          .from(people)
+          .where(eq(people.id, personId))
+          .limit(1),
+      );
+      const data = rows?.[0];
       claimedPerson = data ? getDisplayName(data, "en") : null;
     }
-    await sendEmail(
-      await adminEmails(svc),
-      newRequestEmail({ memberName: await memberName(svc, input.profileId), claimedPerson }),
-    );
+    await sendEmail(await adminEmails(), newRequestEmail({ memberName: await memberName(input.profileId), claimedPerson }));
   });
 }
 
@@ -88,11 +106,10 @@ export function notifyAdminsOfSuggestion(input: {
   relation: string;
 }): Promise<void> {
   return safely(async () => {
-    const svc = createServiceClient();
     await sendEmail(
-      await adminEmails(svc),
+      await adminEmails(),
       newSuggestionEmail({
-        memberName: await memberName(svc, input.profileId),
+        memberName: await memberName(input.profileId),
         relativeName: input.relativeName,
         relation: input.relation,
       }),
@@ -103,12 +120,14 @@ export function notifyAdminsOfSuggestion(input: {
 /** "You're in!" to the member who was just let in. */
 export function notifyMemberApproved(profileId: string, lang: "ar" | "en"): Promise<void> {
   return safely(async () => {
-    const svc = createServiceClient();
-    const { data } = await svc
-      .from("profiles")
-      .select("email, full_name, display_name")
-      .eq("id", profileId)
-      .maybeSingle();
+    const rows = await serviceRead((tx) =>
+      tx
+        .select({ email: profiles.email, full_name: profiles.full_name, display_name: profiles.display_name })
+        .from(profiles)
+        .where(eq(profiles.id, profileId))
+        .limit(1),
+    );
+    const data = rows?.[0];
     if (!data?.email) return;
     await sendEmail([data.email], approvedEmail({ name: data.full_name ?? data.display_name, lang }));
   });
