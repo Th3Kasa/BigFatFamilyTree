@@ -13,8 +13,11 @@ if (!source || !target) {
 
 const quote = (id) => `"${id.replaceAll('"', '""')}"`;
 
-async function withClient(url, fn) {
-  const client = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: true } });
+// Supabase signs its pooler with its own private CA, which Node does not trust.
+// The source read is encrypted but not CA-verified: the same trust libpq gives
+// pg_dump/psql in run.sh (sslmode=require). The Neon target is fully verified.
+async function withClient(url, fn, { verifyCa = true } = {}) {
+  const client = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: verifyCa } });
   await client.connect();
   try {
     return await fn(client);
@@ -38,7 +41,7 @@ async function tableCounts(client) {
 const [src, srcUsers] = await withClient(source, async (c) => [
   await tableCounts(c),
   Number((await c.query("select count(*)::bigint as n from auth.users")).rows[0].n),
-]);
+], { verifyCa: false });
 const [dst, dstUsers, dstCredentials] = await withClient(target, async (c) => [
   await tableCounts(c),
   Number((await c.query('select count(*)::bigint as n from public."user"')).rows[0].n),
