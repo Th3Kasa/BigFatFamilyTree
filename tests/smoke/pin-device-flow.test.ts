@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { generateDeviceToken, hashDeviceToken, DEVICE_COOKIE, MAX_DEVICES_PER_PROFILE } from "@/lib/auth/pin-device";
 
 // The remember-this-device flow end to end, against an in-memory database,
@@ -83,6 +83,14 @@ vi.mock("@/lib/auth/pin-lockout", async (orig) => ({
 
 const full = (pin: string) => ({ firstName: "Omar", lastName: "Haddad", dateOfBirth: "1990-04-12", pin });
 const deviceRows = () => db.pin_devices.filter((r) => r.profile_id === PROFILE_ID);
+
+// pin-session pulls in the whole Better Auth + Drizzle graph, which takes
+// several seconds to transform the first time. Load it once here (with a hook
+// timeout sized for a cold, busy machine) so no test pays for it against the
+// default 5 s limit. Mocks above are hoisted, so this still gets the mocked deps.
+beforeAll(async () => {
+  await import("@/lib/auth/pin-session");
+}, 60_000);
 
 beforeEach(() => {
   db.profiles = [
