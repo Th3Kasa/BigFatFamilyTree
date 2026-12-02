@@ -1,8 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { memberDb } from "@/lib/db/member";
+import { people, profiles } from "@/lib/db/schema";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_OFFSET = 100_000;
@@ -17,13 +18,14 @@ export async function saveCardOffset(id: string, offset: number): Promise<{ succ
   if (!UUID_RE.test(id) || !Number.isFinite(offset) || Math.abs(offset) > MAX_OFFSET) {
     return { success: false, error: "Invalid position." };
   }
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("people")
-    .update({ pos_x: Math.round(offset), pos_y: null })
-    .eq("id", id)
-    .is("deleted_at", null)
-    .select("id");
+  const db = await memberDb();
+  const { data, error } = await db.run((tx) =>
+    tx
+      .update(people)
+      .set({ pos_x: Math.round(offset), pos_y: null })
+      .where(and(eq(people.id, id), isNull(people.deleted_at)))
+      .returning({ id: people.id }),
+  );
   if (error) return { success: false, error: error.message };
   // RLS silently filters rows a viewer may not change: treat "nothing updated" as a failure.
   if (!data || data.length === 0) return { success: false, error: "You can only move cards in your own close family." };
@@ -48,13 +50,18 @@ export async function saveChildrenOrder(parentId: string, childIds: string[]): P
   ) {
     return { success: false, error: "Invalid order." };
   }
-  const supabase = await createClient();
-  const { error } = await supabase.rpc("set_children_order", { p_parent: parentId, p_children: childIds });
+  const db = await memberDb();
+  // The list goes as ONE array parameter (sql.param), in order: the function numbers it 1..n.
+  const { error } = await db.run((tx) =>
+    tx.execute(sql`select public.set_children_order(${parentId}::uuid, ${sql.param(childIds)}::uuid[])`),
+  );
   if (error) {
+    // 42883 (undefined_function) is what PostgREST reported as PGRST202: the
+    // birth-order migration isn't in this database yet.
     const message =
       error.code === "42501"
         ? "You can only change the order in your own close family."
-        : error.code === "PGRST202"
+        : error.code === "42883"
           ? "Birth order isn't switched on yet. Please try again later."
           : "Couldn't save the order.";
     return { success: false, error: message };
@@ -70,18 +77,22 @@ export async function saveChildrenOrder(parentId: string, childIds: string[]): P
  * Admins only, because it resets positions others may have set.
  */
 export async function autoLayoutAll(): Promise<{ success: boolean; error?: string }> {
-  const supabase = await createClient();
-  const user = await getSessionUser();
-  if (!user) return { success: false, error: "Please sign in first." };
-  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user.id).single();
-  if ((profile as { role?: string | null } | null)?.role !== "admin") {
+  const db = await memberDb();
+  const userId = db.userId;
+  if (!userId) return { success: false, error: "Please sign in first." };
+  const { data: profile } = await db.run((tx) =>
+    tx.select({ role: profiles.role }).from(profiles).where(eq(profiles.id, userId)).limit(1),
+  );
+  if (profile?.[0]?.role !== "admin") {
     return { success: false, error: "Only admins can tidy up the whole tree." };
   }
 
-  const { error } = await supabase
-    .from("people")
-    .update({ pos_x: null, pos_y: null })
-    .or("pos_x.not.is.null,pos_y.not.is.null");
+  const { error } = await db.run((tx) =>
+    tx
+      .update(people)
+      .set({ pos_x: null, pos_y: null })
+      .where(or(isNotNull(people.pos_x), isNotNull(people.pos_y))),
+  );
   if (error) return { success: false, error: error.message };
 
   revalidatePath("/");

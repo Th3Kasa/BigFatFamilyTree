@@ -1,8 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { eq } from "drizzle-orm";
+import { memberDb } from "@/lib/db/member";
+import { events } from "@/lib/db/schema";
 import { eventSchema } from "@/lib/validation/events";
 import type { ActionState } from "@/lib/actions/people";
 import { OUT_OF_SCOPE, writeErrorMessage } from "@/lib/people/write-errors";
@@ -32,34 +33,39 @@ export async function createEvent(
     return { success: false, error: "Please fix the highlighted fields.", fieldErrors };
   }
 
-  const supabase = await createClient();
-  const user = await getSessionUser();
-  if (!user) return { success: false, error: "Not signed in." };
+  // As the signed-in member: RLS decides whose events they may add.
+  const db = await memberDb();
+  const userId = db.userId;
+  if (!userId) return { success: false, error: "Not signed in." };
 
-  const { data, error } = await supabase
-    .from("events")
-    .insert({
-      person_id: personId,
-      ...parsed.data,
-      source_type: "family_contribution",
-      contributed_by: user.id,
-    })
-    .select("id")
-    .single();
+  const { data, error } = await db.run((tx) =>
+    tx
+      .insert(events)
+      .values({
+        person_id: personId,
+        ...parsed.data,
+        source_type: "family_contribution",
+        contributed_by: userId,
+      })
+      .returning({ id: events.id }),
+  );
 
   if (error) return { success: false, error: writeErrorMessage(error) };
 
   revalidatePath(`/person/${personId}`);
-  return { success: true, id: data.id };
+  return { success: true, id: data[0].id };
 }
 
 export async function deleteEvent(
   eventId: string,
   personId: string,
 ): Promise<ActionState> {
-  const supabase = await createClient();
-  const { data: removed, error } = await supabase.from("events").delete().eq("id", eventId).select("id");
+  const db = await memberDb();
+  const { data: removed, error } = await db.run((tx) =>
+    tx.delete(events).where(eq(events.id, eventId)).returning({ id: events.id }),
+  );
   if (error) return { success: false, error: writeErrorMessage(error) };
+  // RLS skips events outside the member's close family without an error.
   if (!removed || removed.length === 0) return { success: false, error: OUT_OF_SCOPE };
 
   revalidatePath(`/person/${personId}`);

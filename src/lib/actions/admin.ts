@@ -2,8 +2,9 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { getSessionUser } from "@/lib/auth/session";
+import { eq } from "drizzle-orm";
+import { memberDb } from "@/lib/db/member";
+import { profiles } from "@/lib/db/schema";
 import { roleUpdateSchema } from "@/lib/validation/admin";
 import { canBecomeAdmin, NEEDS_EMAIL_FOR_ADMIN } from "@/lib/members/account-admin";
 
@@ -25,18 +26,16 @@ export async function updateUserRole(
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid input." };
   }
 
-  const supabase = await createClient();
+  // Every statement runs as the signed-in admin (RLS and the role guards apply).
+  const db = await memberDb();
+  const userId = db.userId;
+  if (!userId) redirect("/login");
 
-  const user = await getSessionUser();
-  if (!user) redirect("/login");
+  const { data: caller } = await db.run((tx) =>
+    tx.select({ role: profiles.role }).from(profiles).where(eq(profiles.id, userId)).limit(1),
+  );
 
-  const { data: caller } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .single();
-
-  if (caller?.role !== "admin") {
+  if (caller?.[0]?.role !== "admin") {
     return { success: false, error: "Forbidden." };
   }
 
@@ -45,10 +44,9 @@ export async function updateUserRole(
     return { success: false, error: NEEDS_EMAIL_FOR_ADMIN.en };
   }
 
-  const { error } = await supabase
-    .from("profiles")
-    .update({ role: parsed.data.role })
-    .eq("id", parsed.data.userId);
+  const { error } = await db.run((tx) =>
+    tx.update(profiles).set({ role: parsed.data.role }).where(eq(profiles.id, parsed.data.userId)),
+  );
 
   if (error) return { success: false, error: error.message };
 
