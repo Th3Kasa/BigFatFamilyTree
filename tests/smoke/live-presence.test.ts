@@ -3,7 +3,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const { getAdminContext, getSignedInUserId, listActive, recordHeartbeat, redirect } = vi.hoisted(() => ({
+const { getAdminContext, getSignedInUserId, listActive, recordHeartbeat, redirect, db } = vi.hoisted(() => ({
+  db: { profiles: [] as Array<{ id: string; full_name: string | null; display_name: string | null }>, asUser: [] as string[] },
   getAdminContext: vi.fn(),
   getSignedInUserId: vi.fn(),
   listActive: vi.fn(),
@@ -15,6 +16,14 @@ const { getAdminContext, getSignedInUserId, listActive, recordHeartbeat, redirec
 
 vi.mock("@/lib/members/auth", () => ({ getAdminContext, getSignedInUserId }));
 vi.mock("@/lib/presence/store", () => ({ listActive, recordHeartbeat }));
+// Names are read as the admin (withUser), so profiles RLS applies as them.
+vi.mock("@/lib/db/client", () => ({
+  withUser: async (userId: string, fn: (tx: unknown) => Promise<unknown>) => {
+    db.asUser.push(userId);
+    const q = { select: () => q, from: () => q, where: async () => db.profiles };
+    return fn(q);
+  },
+}));
 vi.mock("next/navigation", () => ({ redirect }));
 vi.mock("@/lib/lang/server", () => ({ getLang: async () => "en" }));
 
@@ -28,10 +37,8 @@ const MEMBER = "22222222-2222-4222-8222-222222222222";
 const GONE = "33333333-3333-4333-8333-333333333333";
 
 function adminCtx(profiles: { id: string; full_name: string | null; display_name: string | null }[]) {
-  const query = { select: vi.fn(), in: vi.fn() };
-  query.select.mockReturnValue(query);
-  query.in.mockResolvedValue({ data: profiles, error: null });
-  return { supabase: { from: vi.fn(() => query) }, userId: ADMIN, isSuperAdmin: false };
+  db.profiles = profiles;
+  return { userId: ADMIN, isSuperAdmin: false };
 }
 
 const heartbeat = (body: unknown, headers: Record<string, string> = {}) =>
@@ -43,6 +50,8 @@ const heartbeat = (body: unknown, headers: Record<string, string> = {}) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  db.profiles = [];
+  db.asUser = [];
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -74,6 +83,7 @@ describe("GET /api/admin/live (access check)", () => {
       { userId: MEMBER, name: "Mona", lastSeen: 1_000, path: "/people", isYou: false },
       { userId: ADMIN, name: "Basem Morkos", lastSeen: 800, path: null, isYou: true },
     ]);
+    expect(db.asUser).toEqual([ADMIN]);
   });
 
   it("is a 503 (not a crash) when the presence store is down", async () => {
