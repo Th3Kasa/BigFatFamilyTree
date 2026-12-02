@@ -1,5 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { eq } from "drizzle-orm";
+import { getSessionUser } from "@/lib/auth/session";
+import { withUser } from "@/lib/db/client";
+import { postMedia } from "@/lib/db/schema";
 import { downloadFile, DriveError } from "@/lib/drive/client";
 import { resizeForDisplay } from "@/lib/media/resize";
 
@@ -9,9 +12,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * A timeline photo, fetched from Google Drive for an approved member.
  * variant "thumb" is a ~720px copy for photo grids (made from the timeline
  * copy), "display" is the timeline copy; "original" the full-quality file
- * (add ?download=1 to save it). The row is read with the member's own session,
- * so RLS decides access: signed-out visitors, unapproved members and deleted
- * posts get a 404. The browser keeps its own private copy for a week.
+ * (add ?download=1 to save it). The row is read as the signed-in member
+ * (withUser), so RLS decides access: signed-out visitors, unapproved members
+ * and deleted posts get a 404. The browser keeps its own private copy for a week.
  */
 export async function GET(request: NextRequest, { params }: { params: Promise<{ mediaId: string; variant: string }> }) {
   const { mediaId, variant } = await params;
@@ -19,12 +22,25 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return new NextResponse("Not found", { status: 404 });
   }
 
-  const supabase = await createClient();
-  const { data: media } = await supabase
-    .from("post_media")
-    .select("id, drive_original_id, drive_display_id, mime")
-    .eq("id", mediaId)
-    .maybeSingle();
+  const user = await getSessionUser();
+  if (!user) return new NextResponse("Not found", { status: 404 });
+  let media: { id: string; drive_original_id: string; drive_display_id: string; mime: string } | undefined;
+  try {
+    [media] = await withUser(user.id, (tx) =>
+      tx
+        .select({
+          id: postMedia.id,
+          drive_original_id: postMedia.drive_original_id,
+          drive_display_id: postMedia.drive_display_id,
+          mime: postMedia.mime,
+        })
+        .from(postMedia)
+        .where(eq(postMedia.id, mediaId))
+        .limit(1),
+    );
+  } catch (e) {
+    console.error("[media] lookup failed:", e instanceof Error ? e.message : e);
+  }
   if (!media) return new NextResponse("Not found", { status: 404 });
 
   const etag = `"${media.id}-${variant}"`;
