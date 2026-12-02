@@ -1,0 +1,55 @@
+name: DB migrate (Supabase -> Neon)
+
+# One-off migration runner. Copies the app's Postgres schema + data from
+# Supabase into an EMPTY Neon branch, applies db/bootstrap/{pre,post}, imports
+# auth users into Better Auth, compares row counts and copies Storage to R2.
+#
+# Trigger: push to branch ops/db-migrate. ops/migrate/MODE says what to do:
+#   rehearsal -> secret NEON_REHEARSAL_URL (reset first if not empty)
+#   final     -> secret NEON_PROD_URL (must be empty; never reset)
+# No artifacts are uploaded: the dump holds personal data and is deleted at the end.
+on:
+  push:
+    branches: [ops/db-migrate]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-migrate
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: db-migrate
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17 >/dev/null
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Migrate
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          NEON_REHEARSAL_URL: ${{ secrets.NEON_REHEARSAL_URL }}
+          NEON_PROD_URL: ${{ secrets.NEON_PROD_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: bash ops/migrate/run.sh "$(tr -d '[:space:]' < ops/migrate/MODE)"
