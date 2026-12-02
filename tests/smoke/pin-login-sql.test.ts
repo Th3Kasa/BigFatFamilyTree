@@ -112,10 +112,10 @@ describe("PIN code stays in step with the database and the brief", () => {
     expect(rl).toMatch(/unavailable: true/);
   });
 
-  it("sessions last about 90 days (rolling)", () => {
-    expect(read("src/lib/supabase/cookie-options.ts")).toContain("60 * 60 * 24 * 90");
-    for (const f of ["src/lib/supabase/server.ts", "src/lib/supabase/middleware.ts", "src/lib/supabase/client.ts"]) {
-      expect(read(f), f).toContain("authCookieOptions");
-    }
+  it("sessions last 30 days, extended daily while used (Better Auth, database sessions)", () => {
+    const auth = read("src/lib/auth/server.ts");
+    expect(auth).toContain("SESSION_TTL_SECONDS = 60 * 60 * 24 * 30");
+    expect(auth).toContain("updateAge: SESSION_UPDATE_AGE_SECONDS");
+    expect(auth).toMatch(/httpOnly: true, sameSite: "lax"/);
   });
 });
