@@ -9,13 +9,15 @@ export type { Tx } from "./pool";
 // The ONLY way the app reads or writes family data (architecture decision B,
 // fail closed).
 //
-// DATABASE_URL logs in as app_login: LOGIN, NOINHERIT, a member of app_user
-// and nothing else, so on its own it can read nothing. Each call below opens a
-// transaction whose first statement switches to app_user and records who is
+// DATABASE_URL logs in as app_login: LOGIN, NOINHERIT, a member of the
+// NOLOGIN roles `authenticated` and `anon` only (Supabase's role names, so the
+// restored grants and policies apply unchanged), so on its own it can read
+// nothing. Each call below opens a transaction whose first statement switches
+// to `authenticated` (or `anon` when there is no user) and records who is
 // asking, both transaction-local (`is_local = true`), so nothing leaks to the
 // next request that gets the same pooled connection:
 //
-//   select set_config('request.user_id', $1, true), set_config('role', 'app_user', true)
+//   select set_config('request.user_id', $1, true), set_config('role', 'authenticated', true)
 //
 // The restored RLS policies and SQL functions then run exactly as on Supabase:
 // auth.uid() reads request.user_id (db/bootstrap/pre/03_auth_shim.sql). A query
@@ -32,9 +34,11 @@ function appDb() {
 }
 
 async function runAs<T>(userId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  // Fixed literal, never user input: the role is chosen here, not by the caller.
+  const role = userId === "" ? "anon" : "authenticated";
   return appDb().transaction(async (tx) => {
     await tx.execute(
-      sql`select set_config('request.user_id', ${userId}, true), set_config('role', 'app_user', true), set_config('statement_timeout', ${STATEMENT_TIMEOUT}, true)`,
+      sql`select set_config('request.user_id', ${userId}, true), set_config('role', ${role}, true), set_config('statement_timeout', ${STATEMENT_TIMEOUT}, true)`,
     );
     return fn(tx);
   });
