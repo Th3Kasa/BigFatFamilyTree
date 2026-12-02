@@ -1,10 +1,13 @@
 // Drizzle schema for the Neon database.
 //
 // Written from supabase/migrations/*.sql plus the live columns recorded in the
-// old generated types (e.g. people.slug, which no migration file creates).
-// Alfred reconciles it with `drizzle-kit pull` against the restored database
-// (drizzle.config.ts keeps the snake_case names), so names, types, nullability,
-// defaults and foreign keys here must stay faithful to the database.
+// old generated types (e.g. people.slug, which no migration file creates), then
+// reconciled column by column with drizzle/schema.ts, the `drizzle-kit pull` of
+// the migrated rehearsal branch (2026-12-02): every table the app reads or
+// writes is here with the same names, types, nullability and defaults as the
+// live database. Keep it that way: Drizzle lists every column defined here
+// when a query selects a whole table, so a column the database lacks breaks
+// those queries.
 //
 // What Drizzle does NOT own: row-level security policies, SQL functions,
 // triggers and the person_groups materialized view. Those were restored from
@@ -493,14 +496,15 @@ export const postMedia = pgTable(
     bytes_original: integer("bytes_original").notNull(),
     width: integer("width"),
     height: integer("height"),
-    drive_trashed_at: timestamptz("drive_trashed_at"),
+    // No drive_trashed_at: supabase/migrations/20260604000034_bin_deleted_photos.sql
+    // was never applied to the live database, so the column does not exist.
+    // lib/drive/bin.ts reads and writes it with plain SQL and reports "not
+    // available" while it is missing. Add it here (with its partial index
+    // post_media_untrashed_idx) in the same change that adds it to the database.
   },
   (t) => [
     unique("post_media_post_id_position_key").on(t.post_id, t.position),
     index("post_media_post_idx").on(t.post_id),
-    index("post_media_untrashed_idx")
-      .on(t.post_id)
-      .where(sql`${t.drive_trashed_at} is null`),
     check("post_media_position_check", sql`${t.position} between 0 and 4`),
     check("post_media_mime_check", sql`${t.mime} in ('image/jpeg', 'image/png', 'image/webp', 'image/gif')`),
     check("post_media_bytes_original_check", sql`${t.bytes_original} > 0 and ${t.bytes_original} <= 15728640`),
@@ -601,3 +605,11 @@ export type PostMediaRow = typeof postMedia.$inferSelect;
 export type PostCommentRow = typeof postComments.$inferSelect;
 export type MediaUploadRow = typeof mediaUploads.$inferSelect;
 export type AuditLogRow = typeof auditLog.$inferSelect;
+export type SettingsRow = typeof settings.$inferSelect;
+export type TranscriptRow = typeof transcripts.$inferSelect;
+export type ExtractionProposalRow = typeof extractionProposals.$inferSelect;
+export type ClaimSearchLogRow = typeof claimSearchLog.$inferSelect;
+export type FamilySettingRow = typeof familySettings.$inferSelect;
+export type DriveConnectionRow = typeof driveConnection.$inferSelect;
+export type PostTagRow = typeof postTags.$inferSelect;
+export type PostHeartRow = typeof postHearts.$inferSelect;
