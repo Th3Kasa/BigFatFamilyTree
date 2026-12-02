@@ -66,16 +66,26 @@ describe("notification payloads", () => {
   });
 });
 
-describe("RESEND_API_KEY is optional", () => {
+// Resend now sends sign-in links, password resets and invitations (Better
+// Auth), so the key is required: a deploy without it must fail validation
+// instead of silently breaking sign-in.
+describe("RESEND_API_KEY is required", () => {
   const required = {
-    NEXT_PUBLIC_SUPABASE_URL: "https://x.supabase.co",
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon",
-    SUPABASE_SERVICE_ROLE_KEY: "service",
+    DATABASE_URL: "postgresql://app_login:x@ep-test-pooler.ap-southeast-2.aws.neon.tech/neondb",
+    DATABASE_URL_SERVICE: "postgresql://app_service:x@ep-test-pooler.ap-southeast-2.aws.neon.tech/neondb",
+    BETTER_AUTH_SECRET: "a".repeat(48),
+    BETTER_AUTH_URL: "http://localhost:3000",
+    APP_HMAC_SECRET: "b".repeat(48),
+    PIN_PEPPER_LEGACY: "legacy",
+    R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+    R2_ACCESS_KEY_ID: "key-id",
+    R2_SECRET_ACCESS_KEY: "secret",
+    R2_BUCKET: "bfft-media",
     UPSTASH_REDIS_REST_URL: "https://x.upstash.io",
     UPSTASH_REDIS_REST_TOKEN: "t",
   };
-  it("passes without it", () => expect(envSchema.safeParse(required).success).toBe(true));
-  it("passes with an empty value (counts as unset)", () =>
-    expect(envSchema.safeParse({ ...required, RESEND_API_KEY: "" }).success).toBe(true));
+  it("fails without it", () => expect(envSchema.safeParse(required).success).toBe(false));
+  it("fails with an empty value", () =>
+    expect(envSchema.safeParse({ ...required, RESEND_API_KEY: "" }).success).toBe(false));
   it("passes with a key", () => expect(envSchema.safeParse({ ...required, RESEND_API_KEY: "re_123" }).success).toBe(true));
 });
