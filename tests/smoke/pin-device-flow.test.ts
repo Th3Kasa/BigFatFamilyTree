@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { derivePinPassword } from "@/lib/auth/pin-crypto";
 import { generateDeviceToken, hashDeviceToken, DEVICE_COOKIE, MAX_DEVICES_PER_PROFILE } from "@/lib/auth/pin-device";
 
 // The remember-this-device flow end to end, against an in-memory database,
@@ -22,40 +21,11 @@ const audits: Array<{ after: Record<string, unknown> | null; actorId: string }> 
 let clock = Date.parse("2026-10-29T00:00:00Z");
 const userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 
-function builder(table: "profiles" | "pin_devices") {
-  let op: "select" | "insert" | "update" | "delete" = "select";
-  let payload: Row = {};
-  let returning = false;
-  const filters: Array<(r: Row) => boolean> = [];
-  const run = (single: boolean) => {
-    const rows = db[table];
-    let data: unknown;
-    if (op === "insert") {
-      clock += 1000;
-      const row: Row = { id: `dev-${clock}`, created_at: new Date(clock).toISOString(), last_used_at: new Date(clock).toISOString(), ...payload };
-      rows.push(row);
-      data = single ? row : [row];
-    } else {
-      const hit = rows.filter((r) => filters.every((f) => f(r)));
-      if (op === "update") hit.forEach((r) => Object.assign(r, payload));
-      if (op === "delete") db[table] = rows.filter((r) => !hit.includes(r));
-      data = single ? (hit[0] ?? null) : hit;
-      if ((op === "update" || op === "delete") && !returning) data = null;
-    }
-    return Promise.resolve({ data, error: null });
-  };
-  const b = {
-    select: () => ((returning = true), b),
-    insert: (o: Row) => ((op = "insert"), (payload = o), b),
-    update: (o: Row) => ((op = "update"), (payload = o), b),
-    delete: () => ((op = "delete"), b),
-    eq: (k: string, v: unknown) => (filters.push((r) => r[k] === v), b),
-    in: (k: string, a: unknown[]) => (filters.push((r) => a.includes(r[k])), b),
-    maybeSingle: () => run(true),
-    single: () => run(true),
-    then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => run(false).then(res, rej),
-  };
-  return b;
+/** Database defaults for rows the code inserts (ids, timestamps one second apart). */
+function defaults(table: string): Row {
+  if (table !== "pin_devices") return {};
+  clock += 1000;
+  return { id: `dev-${clock}`, created_at: new Date(clock).toISOString(), last_used_at: new Date(clock).toISOString() };
 }
 
 vi.mock("next/headers", () => ({
@@ -70,7 +40,7 @@ vi.mock("next/headers", () => ({
   }),
 }));
 vi.mock("@/lib/env", () => ({
-  env: () => ({ SUPABASE_SERVICE_ROLE_KEY: SECRET, NEXT_PUBLIC_SUPABASE_URL: "x", NEXT_PUBLIC_SUPABASE_ANON_KEY: "y" }),
+  env: () => ({ APP_HMAC_SECRET: SECRET, PIN_PEPPER_LEGACY: "legacy-secret" }),
 }));
 vi.mock("@/lib/ratelimit", () => ({
   checkLimitStrict: async (key: string, id: string) => {
@@ -81,23 +51,28 @@ vi.mock("@/lib/ratelimit", () => ({
   },
   resetLimit: async (key: string, id: string) => void counters.delete(`${key}:${id}`),
 }));
-vi.mock("@/lib/supabase/service", () => ({
-  createServiceClient: () => ({
-    from: (t: "profiles" | "pin_devices") => builder(t),
-    auth: { admin: { getUserById: async () => ({ data: { user: { email: EMAIL } } }) } },
-  }),
+// pin_devices goes through the real pin-device-store.ts against an in-memory table.
+vi.mock("drizzle-orm", async (orig) => ({
+  ...(await orig<typeof import("drizzle-orm")>()),
+  ...(await import("@/tests/stubs/fake-drizzle")).predicates,
 }));
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: {
-      signInWithPassword: async ({ email, password }: { email: string; password: string }) => {
-        signInCalls.n++;
-        return email === EMAIL && password === derivePinPassword(PROFILE_ID, GOOD_PIN, SECRET)
-          ? { error: null }
-          : { error: { status: 400, message: "Invalid login credentials" } };
-      },
-    },
-  }),
+vi.mock("@/lib/db/service", async () => {
+  const { fakeTx } = await import("@/tests/stubs/fake-drizzle");
+  return { withService: async (_actor: string | null, fn: (tx: unknown) => Promise<unknown>) => fn(fakeTx(db, defaults)) };
+});
+// The account/credential half (pin-accounts.ts) is replaced: the right PIN for
+// PROFILE_ID signs in, anything else is a wrong PIN. Each call is one try.
+vi.mock("@/lib/auth/session", () => ({ getSessionUser: async () => null }));
+vi.mock("@/lib/auth/pin-accounts", () => ({
+  DUMMY_ID: "00000000-0000-4000-8000-000000000000",
+  findPinProfileId: async (nameKey: string, dob: string) =>
+    (db.profiles.find((p) => p.login_method === "pin" && p.name_key === nameKey && p.date_of_birth === dob)?.id as string | undefined) ?? null,
+  accountEmail: async () => EMAIL,
+  readRoleFlags: async () => ({ role: "editor", is_super_admin: false }),
+  signInPinAccount: async (userId: string, email: string, pin: string) => {
+    signInCalls.n++;
+    return userId === PROFILE_ID && email === EMAIL && pin === GOOD_PIN ? "ok" : "wrong";
+  },
 }));
 vi.mock("@/lib/members/account-admin", () => ({ writeAudit: async (e: (typeof audits)[number]) => void audits.push(e) }));
 vi.mock("@/lib/auth/family-pin", () => ({ getOrCreateFamilyPin: async () => "123456" }));
@@ -229,7 +204,7 @@ describe("PIN-only sign-in from a remembered device", () => {
     expect(signInCalls.n).toBe(5);
   });
 
-  it("50 parallel PIN-only guesses reach Supabase at most 5 times", async () => {
+  it("50 parallel PIN-only guesses reach the credential check at most 5 times", async () => {
     await remembered();
     const { signInWithDevice } = await import("@/lib/auth/pin-session");
     const results = await Promise.all(Array.from({ length: 50 }, (_, i) => signInWithDevice(String(1000 + i), "en")));
@@ -246,7 +221,7 @@ describe("PIN-only sign-in from a remembered device", () => {
     expect(await signInWithPin(full(GOOD_PIN), "en")).toMatchObject({ ok: true });
   });
 
-  it("an unknown token clears the cookie and never reaches Supabase", async () => {
+  it("an unknown token clears the cookie and never reaches the credential check", async () => {
     jar.set(DEVICE_COOKIE, generateDeviceToken());
     const { signInWithDevice } = await import("@/lib/auth/pin-session");
     expect(await signInWithDevice(GOOD_PIN, "en")).toMatchObject({ ok: false, code: "device_unknown" });

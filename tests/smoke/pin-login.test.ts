@@ -33,7 +33,7 @@ import {
   memberEmail,
   MEMBER_EMAIL_DOMAIN,
 } from "@/lib/auth/pin-crypto";
-import { getOrCreateFamilyPin } from "@/lib/auth/family-pin";
+import { getOrCreateFamilyPin, rotateFamilyPin, type FamilyPinStore } from "@/lib/auth/family-pin";
 import { callerOf, can, canActOn, type Caller, type Target } from "@/lib/members/permissions";
 import { familyInviteMessage } from "@/lib/members/family-invite";
 
@@ -346,33 +346,54 @@ describe("permission matrix: reset PIN and family PIN", () => {
 });
 
 describe("family PIN storage helper", () => {
-  function fakeService() {
-    const rows = new Map<string, { value: string }>();
+  function fakeStore() {
+    const rows = new Map<string, { value: string; updatedBy?: string }>();
     let upserts = 0;
-    const svc = {
-      from: () => ({
-        select: () => ({
-          eq: (_c: string, key: string) => ({
-            maybeSingle: async () => ({ data: rows.get(key) ?? null, error: null }),
-          }),
-        }),
-        upsert: async (row: { key: string; value: string }, opts: { ignoreDuplicates?: boolean }) => {
-          upserts++;
-          if (!(opts.ignoreDuplicates && rows.has(row.key))) rows.set(row.key, { value: row.value });
-          return { error: null };
-        },
-      }),
+    const store: FamilyPinStore = {
+      read: async () => rows.get("family_pin")?.value ?? null,
+      insertIfAbsent: async (value) => {
+        upserts++;
+        if (!rows.has("family_pin")) rows.set("family_pin", { value });
+      },
+      write: async (value, updatedBy) => {
+        upserts++;
+        rows.set("family_pin", { value, updatedBy });
+      },
     };
-    return { svc: svc as unknown as Parameters<typeof getOrCreateFamilyPin>[0], rows, upserts: () => upserts };
+    return { store, rows, upserts: () => upserts };
   }
 
   it("creates a 6-digit PIN on first read and returns the same one afterwards", async () => {
-    const { svc, rows, upserts } = fakeService();
-    const first = await getOrCreateFamilyPin(svc);
+    const { store, rows, upserts } = fakeStore();
+    const first = await getOrCreateFamilyPin(store);
     expect(first).toMatch(/^\d{6}$/);
-    expect(await getOrCreateFamilyPin(svc)).toBe(first);
+    expect(await getOrCreateFamilyPin(store)).toBe(first);
     expect(rows.get("family_pin")?.value).toBe(first);
     expect(upserts()).toBe(1);
+  });
+
+  it("two first reads at once agree on one PIN (insert-if-absent)", async () => {
+    const { store } = fakeStore();
+    const [a, b] = await Promise.all([getOrCreateFamilyPin(store), getOrCreateFamilyPin(store)]);
+    expect(a).toBe(b);
+  });
+
+  it("rotating gives a different 6-digit PIN and records who changed it", async () => {
+    const { store, rows } = fakeStore();
+    const first = await getOrCreateFamilyPin(store);
+    const next = await rotateFamilyPin("owner-id", store);
+    expect(next).toMatch(/^\d{6}$/);
+    expect(next).not.toBe(first);
+    expect(rows.get("family_pin")).toEqual({ value: next, updatedBy: "owner-id" });
+  });
+
+  it("a read failure is reported, never mistaken for 'no PIN yet'", async () => {
+    const { store, upserts } = fakeStore();
+    store.read = async () => {
+      throw new Error("db down");
+    };
+    await expect(getOrCreateFamilyPin(store)).rejects.toThrow("family PIN read failed");
+    expect(upserts()).toBe(0);
   });
 });
 

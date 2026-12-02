@@ -1,6 +1,8 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
-import { createServiceClient } from "@/lib/supabase/service";
+import { and, eq, inArray } from "drizzle-orm";
+import { withService } from "@/lib/db/service";
+import { pinDevices, profiles } from "@/lib/db/schema";
 import { writeAudit } from "@/lib/members/account-admin";
 import {
   clearedDeviceCookieOptions,
@@ -16,7 +18,7 @@ import {
   type DeviceRow,
 } from "@/lib/auth/pin-device";
 
-// "Remember this device": the I/O half. Service role only; pin_devices has no
+// "Remember this device": the I/O half. app_service only; pin_devices has no
 // client policies (migration 27). Nothing here logs or audits a token, and the
 // cookie never carries a name, birthday or profile id.
 
@@ -49,6 +51,12 @@ async function setDeviceCookie(token: string): Promise<void> {
   (await cookies()).set(DEVICE_COOKIE, token, deviceCookieOptions());
 }
 
+/** last_used_at as the ISO string the pure rules in pin-device.ts expect. */
+function toDeviceRow(row: { id: string; profile_id: string; last_used_at: Date | string }): DeviceRow {
+  const t = row.last_used_at;
+  return { id: row.id, profile_id: row.profile_id, last_used_at: t instanceof Date ? t.toISOString() : String(t) };
+}
+
 const firstLetter = (s: string | null | undefined) => Array.from((s ?? "").trim())[0]?.toUpperCase() ?? "";
 
 /**
@@ -60,19 +68,29 @@ export async function lookupRememberedDevice(): Promise<DeviceLookup> {
   if (raw === undefined) return { state: "none" };
   if (!isPlausibleToken(raw)) return { state: "stale" };
 
-  const svc = createServiceClient();
-  const { data: row } = await svc
-    .from("pin_devices")
-    .select("id, profile_id, last_used_at")
-    .eq("token_hash", hashDeviceToken(raw))
-    .maybeSingle();
-  if (deviceStatus(row as Pick<DeviceRow, "last_used_at"> | null, Date.now()) !== "valid" || !row) return { state: "stale" };
-
-  const { data: profile } = await svc
-    .from("profiles")
-    .select("login_method, name_key, date_of_birth, first_name, last_name")
-    .eq("id", row.profile_id)
-    .maybeSingle();
+  const found = await withService(null, async (tx) => {
+    const [row] = await tx
+      .select({ id: pinDevices.id, profile_id: pinDevices.profile_id, last_used_at: pinDevices.last_used_at })
+      .from(pinDevices)
+      .where(eq(pinDevices.token_hash, hashDeviceToken(raw)))
+      .limit(1);
+    if (!row) return null;
+    const [profile] = await tx
+      .select({
+        login_method: profiles.login_method,
+        name_key: profiles.name_key,
+        date_of_birth: profiles.date_of_birth,
+        first_name: profiles.first_name,
+        last_name: profiles.last_name,
+      })
+      .from(profiles)
+      .where(eq(profiles.id, row.profile_id))
+      .limit(1);
+    return { row: toDeviceRow(row), profile: profile ?? null };
+  });
+  const row = found?.row ?? null;
+  if (deviceStatus(row, Date.now()) !== "valid" || !row) return { state: "stale" };
+  const profile = found?.profile ?? null;
   if (!isUsablePinProfile(profile) || !profile.first_name) return { state: "stale" };
 
   return {
@@ -92,10 +110,14 @@ export async function lookupRememberedDevice(): Promise<DeviceLookup> {
 async function deleteCurrentRow(profileId?: string): Promise<boolean> {
   const token = await currentToken();
   if (!token) return false;
-  let q = createServiceClient().from("pin_devices").delete().eq("token_hash", hashDeviceToken(token));
-  if (profileId) q = q.eq("profile_id", profileId);
-  const { data } = await q.select("id");
-  return (data?.length ?? 0) > 0;
+  const byToken = eq(pinDevices.token_hash, hashDeviceToken(token));
+  const deleted = await withService(profileId ?? null, (tx) =>
+    tx
+      .delete(pinDevices)
+      .where(profileId ? and(byToken, eq(pinDevices.profile_id, profileId)) : byToken)
+      .returning({ id: pinDevices.id }),
+  );
+  return deleted.length > 0;
 }
 
 /** "Not you?" and sign-out: forget THIS device only (row + cookie). Never throws. */
@@ -121,37 +143,44 @@ export async function forgetCurrentDevice(): Promise<void> {
  */
 export async function rememberDevice(profileId: string): Promise<void> {
   try {
-    const svc = createServiceClient();
     const existing = await currentToken();
     if (existing) {
-      const { data: row } = await svc
-        .from("pin_devices")
-        .select("id, profile_id, last_used_at")
-        .eq("token_hash", hashDeviceToken(existing))
-        .maybeSingle();
-      if (row && row.profile_id === profileId && deviceStatus(row, Date.now()) === "valid") {
-        await svc.from("pin_devices").update({ last_used_at: new Date().toISOString() }).eq("id", row.id);
+      const extended = await withService(profileId, async (tx) => {
+        const [found] = await tx
+          .select({ id: pinDevices.id, profile_id: pinDevices.profile_id, last_used_at: pinDevices.last_used_at })
+          .from(pinDevices)
+          .where(eq(pinDevices.token_hash, hashDeviceToken(existing)))
+          .limit(1);
+        if (!found) return false;
+        const row = toDeviceRow(found);
+        if (row.profile_id === profileId && deviceStatus(row, Date.now()) === "valid") {
+          await tx.update(pinDevices).set({ last_used_at: new Date().toISOString() }).where(eq(pinDevices.id, row.id));
+          return true;
+        }
+        await tx.delete(pinDevices).where(eq(pinDevices.id, row.id));
+        return false;
+      });
+      if (extended) {
         await setDeviceCookie(existing);
         return;
       }
-      if (row) await svc.from("pin_devices").delete().eq("id", row.id);
     }
 
     const token = generateDeviceToken();
     const hint = userAgentHint((await headers()).get("user-agent"));
-    const { data: inserted, error } = await svc
-      .from("pin_devices")
-      .insert({ profile_id: profileId, token_hash: hashDeviceToken(token), user_agent_hint: hint })
-      .select("id")
-      .single();
-    if (error || !inserted) {
-      console.error("[pin-device] could not store the device:", error?.message);
-      return;
-    }
-
-    const { data: rows } = await svc.from("pin_devices").select("id, profile_id, last_used_at").eq("profile_id", profileId);
-    const evict = idsToEvict((rows ?? []) as DeviceRow[], inserted.id);
-    if (evict.length > 0) await svc.from("pin_devices").delete().in("id", evict);
+    await withService(profileId, async (tx) => {
+      const [inserted] = await tx
+        .insert(pinDevices)
+        .values({ profile_id: profileId, token_hash: hashDeviceToken(token), user_agent_hint: hint })
+        .returning({ id: pinDevices.id });
+      if (!inserted) throw new Error("no row stored");
+      const rows = await tx
+        .select({ id: pinDevices.id, profile_id: pinDevices.profile_id, last_used_at: pinDevices.last_used_at })
+        .from(pinDevices)
+        .where(eq(pinDevices.profile_id, profileId));
+      const evict = idsToEvict(rows.map(toDeviceRow), inserted.id);
+      if (evict.length > 0) await tx.delete(pinDevices).where(inArray(pinDevices.id, evict));
+    });
 
     await setDeviceCookie(token);
     await writeAudit({
@@ -170,7 +199,7 @@ export async function rememberDevice(profileId: string): Promise<void> {
 export async function touchDevice(deviceId: string): Promise<void> {
   try {
     const token = await currentToken();
-    await createServiceClient().from("pin_devices").update({ last_used_at: new Date().toISOString() }).eq("id", deviceId);
+    await withService(null, (tx) => tx.update(pinDevices).set({ last_used_at: new Date().toISOString() }).where(eq(pinDevices.id, deviceId)));
     if (token) await setDeviceCookie(token);
   } catch (e) {
     console.error("[pin-device] touch failed:", e instanceof Error ? e.message : e);
@@ -184,12 +213,10 @@ export async function touchDevice(deviceId: string): Promise<void> {
  */
 export async function revokeDevices(actorId: string, profileId: string, reason: string): Promise<number> {
   try {
-    const { data, error } = await createServiceClient().from("pin_devices").delete().eq("profile_id", profileId).select("id");
-    if (error) {
-      console.error("[pin-device] revoke failed:", error.message);
-      return 0;
-    }
-    const count = data?.length ?? 0;
+    const deleted = await withService(actorId, (tx) =>
+      tx.delete(pinDevices).where(eq(pinDevices.profile_id, profileId)).returning({ id: pinDevices.id }),
+    );
+    const count = deleted.length;
     if (count > 0) {
       await writeAudit({
         actorId,

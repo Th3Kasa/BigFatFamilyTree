@@ -122,59 +122,9 @@ export function splitName(p: {
   return { firstName: first || full.slice(0, i), lastName: last || full.slice(i + 1) };
 }
 
-// ── rollback ────────────────────────────────────────────────────────────────
+// ── /update-password ────────────────────────────────────────────────────────
 
 type Json = Record<string, unknown>;
-
-/** The metadata keys step 1 adds to the auth user. */
-export const APP_META_KEYS = ["login", "name_key"] as const;
-export const USER_META_KEYS = ["full_name", "first_name", "last_name", "date_of_birth", "login"] as const;
-
-/** `previous` with every key in `keys` put back (or set to null when it did not exist, which removes it). */
-function restoreKeys(previous: Json, keys: readonly string[]): Json {
-  const out: Json = { ...previous };
-  for (const k of keys) if (!(k in previous)) out[k] = null;
-  return out;
-}
-
-export type RollbackStep = { appMetadata: Json; userMetadata: Json; randomisePassword: true };
-
-/**
- * If the profile update fails after the auth user was changed, undo the auth
- * change: put the metadata back and replace the (PIN-derived) password with
- * random bytes. The old email password cannot be restored (it is never known),
- * and a random one is safer than leaving a half-set-up PIN. Pure so it is tested.
- */
-export function planAuthRollback(previous: {
-  appMetadata: Json | null | undefined;
-  userMetadata: Json | null | undefined;
-}): RollbackStep {
-  return {
-    appMetadata: restoreKeys(previous.appMetadata ?? {}, APP_META_KEYS),
-    userMetadata: restoreKeys(previous.userMetadata ?? {}, USER_META_KEYS),
-    randomisePassword: true,
-  };
-}
-
-/** The metadata step 1 writes: existing values kept, PIN keys added. */
-export function buildPinMetadata(
-  previous: { appMetadata: Json | null | undefined; userMetadata: Json | null | undefined },
-  identity: { nameKey: string; firstName: string; lastName: string; dateOfBirth: string },
-): { appMetadata: Json; userMetadata: Json } {
-  return {
-    appMetadata: { ...(previous.appMetadata ?? {}), login: "pin", name_key: identity.nameKey },
-    userMetadata: {
-      ...(previous.userMetadata ?? {}),
-      full_name: `${identity.firstName} ${identity.lastName}`,
-      first_name: identity.firstName,
-      last_name: identity.lastName,
-      date_of_birth: identity.dateOfBirth,
-      login: "pin",
-    },
-  };
-}
-
-// ── /update-password ────────────────────────────────────────────────────────
 
 /**
  * Where /update-password must send a signed-in account instead of showing the

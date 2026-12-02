@@ -3,14 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getLang } from "@/lib/lang/server";
-import { createServiceClient } from "@/lib/supabase/service";
-import { env } from "@/lib/env";
 import { checkLimit } from "@/lib/ratelimit";
 import { getAdminContext, getSuperAdminContext } from "@/lib/members/auth";
 import { writeAudit } from "@/lib/members/account-admin";
 import { callerOf, canActOn } from "@/lib/members/permissions";
 import { rotateFamilyPin } from "@/lib/auth/family-pin";
-import { derivePinPassword, generateTempPin } from "@/lib/auth/pin-crypto";
+import { generateTempPin } from "@/lib/auth/pin-crypto";
+import { readPinResetTarget, resetPinByAdmin } from "@/lib/auth/pin-accounts";
 import {
   changeOwnPin,
   checkFamilyPinForJoin,
@@ -84,19 +83,20 @@ export async function resetMemberPin(input: { profileId: string }): Promise<Memb
   const { success } = await checkLimit("generic", `reset-pin:${ctx.userId}`);
   if (!success) return { ok: false, error: t("Too many requests. Please wait a moment.", "طلبات كثيرة. انتظر قليلًا.") };
 
-  const svc = createServiceClient();
-  const { data: target } = await svc
-    .from("profiles")
-    .select("id, role, is_super_admin, login_method, full_name, name_key, date_of_birth")
-    .eq("id", parsed.data.profileId)
-    .maybeSingle();
+  let target: Awaited<ReturnType<typeof readPinResetTarget>>;
+  try {
+    target = await readPinResetTarget(parsed.data.profileId);
+  } catch (e) {
+    console.error("[reset-pin] could not read the member:", e instanceof Error ? e.message : e);
+    return { ok: false, error: t("Couldn't reset the PIN. Please try again.", "تعذّرت إعادة تعيين الرمز. حاول مرة أخرى.") };
+  }
   if (!target) return { ok: false, error: t("That member no longer exists.", "هذا العضو لم يعد موجودًا.") };
 
   const verdict = canActOn(callerOf({ role: "admin", is_super_admin: ctx.isSuperAdmin }), ctx.userId, "reset_pin", {
     id: target.id,
     role: target.role,
     isSuperAdmin: !!target.is_super_admin,
-    loginMethod: target.login_method,
+    loginMethod: target.login_method === "pin" || target.login_method === "email" ? target.login_method : undefined,
   });
   if (!verdict.ok) {
     const error =
@@ -109,14 +109,13 @@ export async function resetMemberPin(input: { profileId: string }): Promise<Memb
   }
 
   const pin = generateTempPin();
-  const { error: pwErr } = await svc.auth.admin.updateUserById(target.id, {
-    password: derivePinPassword(target.id, pin, env().SUPABASE_SERVICE_ROLE_KEY),
-  });
-  if (pwErr) {
-    console.error("[reset-pin] update failed:", pwErr.message);
+  try {
+    // The new PIN's password (new derivation) and pin_must_change in one transaction.
+    await resetPinByAdmin(ctx.userId, target.id, pin);
+  } catch (e) {
+    console.error("[reset-pin] update failed:", e instanceof Error ? e.message : e);
     return { ok: false, error: t("Couldn't reset the PIN. Please try again.", "تعذّرت إعادة تعيين الرمز. حاول مرة أخرى.") };
   }
-  await svc.from("profiles").update({ pin_must_change: true }).eq("id", target.id);
   // Devices that remembered the old PIN start again.
   await revokeDevices(ctx.userId, target.id, "pin_reset_by_admin");
   // A reset also clears any lockout on that account (15-minute and 24-hour).

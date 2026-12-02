@@ -76,14 +76,23 @@ describe("PIN code stays in step with the database and the brief", () => {
   });
 
   it("accounts are created server-side with the agreed shape", () => {
-    const code = read("lib/auth/pin-session.ts");
-    expect(code).toContain("auth.admin.createUser");
-    expect(code).toContain("email_confirm: true");
-    expect(code).toContain('login: "pin"');
-    expect(code).toContain("app_metadata");
-    expect(code).toContain("derivePinPassword(userId, pin, secret)");
+    const code = read("lib/auth/pin-accounts.ts");
+    // user + credential + profile in one transaction, as a confirmed PIN account
+    expect(code).toContain("await withService(userId, async (tx) => {");
+    expect(code).toContain("emailVerified: true");
+    expect(code).toContain("const email = memberEmail();");
+    expect(code).toMatch(/select public\.create_member_profile\(\$\{userId\}::uuid, \$\{email\}, 'pin'/);
+    // the stored password is scrypt(HMAC derivation), new key; the old key only verifies
+    expect(code).toContain("derivePinPassword(userId, pin, env().APP_HMAC_SECRET)");
+    expect(code).toContain("derivePinPassword(userId, pin, env().PIN_PEPPER_LEGACY)");
+    expect(code).toContain("await hashPassword(newPassword(userId, input.pin))");
     // the PIN is never the password
-    expect(code).not.toMatch(/password:\s*pin\b/);
+    for (const f of ["lib/auth/pin-accounts.ts", "lib/auth/pin-session.ts"]) {
+      expect(read(f)).not.toMatch(/password:\s*pin\b/);
+    }
+    // the session is started only by Better Auth, marked as a PIN sign-in
+    expect(code).toContain("runAsPinSignIn(() =>");
+    expect(read("lib/auth/pin-session.ts")).not.toMatch(/supabase/i);
   });
 
   it("the HMAC key has its own label", () => {
@@ -91,7 +100,7 @@ describe("PIN code stays in step with the database and the brief", () => {
   });
 
   it("no PIN reaches a log, an audit entry or an error message", () => {
-    for (const f of ["lib/auth/pin-session.ts", "lib/actions/pin.ts", "lib/auth/family-pin.ts"]) {
+    for (const f of ["lib/auth/pin-session.ts", "lib/auth/pin-accounts.ts", "lib/auth/pin-setup-session.ts", "lib/actions/pin.ts", "lib/auth/family-pin.ts"]) {
       const code = read(f);
       const logLines = code.split("\n").filter((l) => /console\.(log|error|warn|info)/.test(l));
       for (const line of logLines) {
@@ -99,7 +108,7 @@ describe("PIN code stays in step with the database and the brief", () => {
         expect(withoutStrings, `${f}: ${line}`).not.toMatch(/(pin|oldPin|newPin|familyPin|expected|password)/);
       }
     }
-    const audit = read("lib/actions/pin.ts") + read("lib/auth/pin-session.ts");
+    const audit = read("lib/actions/pin.ts") + read("lib/auth/pin-session.ts") + read("lib/auth/pin-setup-session.ts");
     expect(audit).not.toMatch(/after: \{[^}]*\bpin\b[^}]*\}/);
   });
 

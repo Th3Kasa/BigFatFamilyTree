@@ -12,7 +12,7 @@ vi.mock("next/headers", () => ({
   headers: async () => new Map([["x-forwarded-for", `10.0.0.${Math.floor(Math.random() * 250)}`]]),
 }));
 vi.mock("@/lib/env", () => ({
-  env: () => ({ SUPABASE_SERVICE_ROLE_KEY: "test-secret", NEXT_PUBLIC_SUPABASE_URL: "x", NEXT_PUBLIC_SUPABASE_ANON_KEY: "y" }),
+  env: () => ({ APP_HMAC_SECRET: "test-secret", PIN_PEPPER_LEGACY: "legacy-secret" }),
 }));
 vi.mock("@/lib/ratelimit", () => ({
   checkLimitStrict: async (key: string, id: string) => {
@@ -25,24 +25,24 @@ vi.mock("@/lib/ratelimit", () => ({
     counters.delete(`${key}:${id}`);
   },
 }));
-vi.mock("@/lib/supabase/service", () => ({
-  createServiceClient: () => ({
-    from: () => {
-      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { id: "11111111-1111-4111-8111-111111111111" } }) };
-      return q;
-    },
-    auth: { admin: { getUserById: async () => ({ data: { user: { email: "m-x@members.bigfatfamilytree.com.au" } } }) } },
-  }),
+// The account/credential half (pin-accounts.ts): the account exists, every PIN is wrong.
+vi.mock("@/lib/auth/session", () => ({ getSessionUser: async () => null }));
+vi.mock("@/lib/auth/pin-accounts", () => ({
+  DUMMY_ID: "00000000-0000-4000-8000-000000000000",
+  findPinProfileId: async () => "11111111-1111-4111-8111-111111111111",
+  accountEmail: async () => "m-x@members.bigfatfamilytree.com.au",
+  readRoleFlags: async () => ({ role: "editor", is_super_admin: false }),
+  signInPinAccount: async () => {
+    signInCalls.n++;
+    return "wrong";
+  },
 }));
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: {
-      signInWithPassword: async () => {
-        signInCalls.n++;
-        return { error: { status: 400, message: "Invalid login credentials" } };
-      },
-    },
-  }),
+vi.mock("@/lib/auth/pin-device-store", () => ({
+  clearDeviceCookie: async () => undefined,
+  lookupRememberedDevice: async () => ({ state: "none" }),
+  rememberDevice: async () => undefined,
+  revokeDevices: async () => 0,
+  touchDevice: async () => undefined,
 }));
 vi.mock("@/lib/members/account-admin", () => ({ writeAudit: async (e: unknown) => void audits.push(e) }));
 vi.mock("@/lib/auth/family-pin", () => ({ getOrCreateFamilyPin: async () => "123456" }));
@@ -60,7 +60,7 @@ describe("PIN lockout under parallel attempts", () => {
     audits.length = 0;
   });
 
-  it("50 simultaneous guesses from many IPs reach Supabase at most 5 times", async () => {
+  it("50 simultaneous guesses from many IPs reach the credential check at most 5 times", async () => {
     const { signInWithPin } = await import("@/lib/auth/pin-session");
     const results = await Promise.all(Array.from({ length: 50 }, () => signInWithPin(input, "en")));
     expect(signInCalls.n).toBe(5);

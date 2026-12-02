@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  APP_META_KEYS,
-  buildPinMetadata,
   canSetUpPin,
   hasRealEmail,
   hasRecentEmailLinkSignIn,
@@ -9,7 +7,6 @@ import {
   isPlaceholderEmail,
   PLACEHOLDER_EMAIL_DOMAIN,
   pinSetupSchema,
-  planAuthRollback,
   RECOVER_LINK_WINDOW_MS,
   SETUP_FRESH_SESSION_MS,
   splitName,
@@ -123,23 +120,6 @@ describe("splitName", () => {
     expect(splitName({ full_name: "Madonna" })).toEqual({ firstName: "Madonna", lastName: "" });
     expect(splitName({ display_name: "Sam Lee" })).toEqual({ firstName: "Sam", lastName: "Lee" });
     expect(splitName({})).toEqual({ firstName: "", lastName: "" });
-  });
-});
-
-describe("rollback plan", () => {
-  it("restores metadata, removing the keys step 1 added, and randomises the password", () => {
-    const previous = { appMetadata: { provider: "email", providers: ["email"] }, userMetadata: { full_name: "Old Name", avatar_url: "u" } };
-    const meta = buildPinMetadata(previous, { nameKey: "basem morkos", firstName: "Basem", lastName: "Morkos", dateOfBirth: "1998-04-02" });
-    expect(meta.appMetadata).toMatchObject({ provider: "email", login: "pin", name_key: "basem morkos" });
-    const plan = planAuthRollback(previous);
-    expect(plan.randomisePassword).toBe(true);
-    expect(plan.appMetadata).toEqual({ provider: "email", providers: ["email"], login: null, name_key: null });
-    expect(plan.userMetadata).toMatchObject({ full_name: "Old Name", avatar_url: "u", first_name: null, last_name: null, date_of_birth: null, login: null });
-  });
-  it("puts a pre-existing value back instead of nulling it", () => {
-    const plan = planAuthRollback({ appMetadata: { login: "email" }, userMetadata: null });
-    expect(plan.appMetadata.login).toBe("email");
-    for (const k of APP_META_KEYS) expect(k in plan.appMetadata).toBe(true);
   });
 });
 

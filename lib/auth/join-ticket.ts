@@ -7,7 +7,7 @@ import { constantTimeEqual } from "@/lib/auth/pin-crypto";
 // send the family PIN again or spend more of the per-IP family-PIN budget:
 //
 //   ticket = "<expiresAtMs>.<base64url(HMAC-SHA256(key, expiresAtMs ":" sha256(familyPin)))>"
-//   key    = "bff-join:" + SUPABASE_SERVICE_ROLE_KEY
+//   key    = "bff-join:" + APP_HMAC_SECRET
 //
 // The ticket is bound to the CURRENT family PIN, so making a new family PIN
 // voids every ticket in flight. It proves only "knew the family PIN in the
