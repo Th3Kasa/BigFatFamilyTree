@@ -9,6 +9,9 @@
 -- 1. Ownership: everything the restore created belongs to app_migrator, a
 --    plain role (not neon_superuser). Owners bypass RLS (no table uses FORCE),
 --    so SECURITY DEFINER functions behave as they did when owned by postgres.
+--    Schemas first: a new owner of a table needs CREATE on its schema.
+alter schema auth owner to app_migrator;
+alter schema backup owner to app_migrator;
 do $$
 declare r record;
 begin
@@ -37,8 +40,6 @@ begin
     execute r.stmt;
   end loop;
 end $$;
-alter schema auth owner to app_migrator;
-alter schema backup owner to app_migrator;
 
 -- 2. Start from nothing.
 revoke all on all tables in schema public from public, authenticated, anon, service_role;
