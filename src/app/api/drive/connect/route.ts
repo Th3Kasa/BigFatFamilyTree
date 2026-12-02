@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
+import { memberRead } from "@/lib/data/read";
 import { authUrl, driveConfig } from "@/lib/drive/client";
 import { getViewer } from "@/lib/timeline/viewer";
 
@@ -8,7 +9,7 @@ const STATE_COOKIE = "bfft_drive_state";
 
 /** Admins only: send the browser to Google to connect the family Drive. */
 export async function GET(request: NextRequest) {
-  const viewer = await getViewer(await createClient());
+  const viewer = await memberRead((await getSessionUser())?.id, "drive:connect", (tx) => getViewer(tx), null);
   if (!viewer?.isAdmin) return NextResponse.redirect(new URL("/admin?drive=forbidden", request.url));
   if (!driveConfig()) return NextResponse.redirect(new URL("/admin?drive=not-configured", request.url));
 

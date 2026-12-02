@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { withUser } from "@/lib/db/client";
 import { getSessionUser } from "@/lib/auth/session";
 import { getLang } from "@/lib/lang/server";
 import { loadWelcomeData } from "@/lib/members/welcome-data";
@@ -14,11 +14,11 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function WelcomePage() {
-  const [supabase, lang] = await Promise.all([createClient(), getLang()]);
-  const user = await getSessionUser();
+  const [lang, user] = await Promise.all([getLang(), getSessionUser()]);
   if (!user) redirect("/login?next=/welcome");
 
-  const data = await loadWelcomeData(supabase, user);
+  // As the member (RLS decides). The loader keeps its own per-read fallbacks.
+  const data = await withUser(user.id, (tx) => loadWelcomeData(tx, user));
 
   return (
     <>

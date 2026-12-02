@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/auth/session";
+import { memberRead } from "@/lib/data/read";
 import { completeConnection, DriveError } from "@/lib/drive/client";
 import { BadKeyError } from "@/lib/drive/crypto";
 import { getViewer } from "@/lib/timeline/viewer";
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest) {
   const code = params.get("code");
   if (!code) return back("cancelled");
 
-  const viewer = await getViewer(await createClient());
+  const viewer = await memberRead((await getSessionUser())?.id, "drive:callback", (tx) => getViewer(tx), null);
   if (!viewer?.isAdmin) return back("forbidden");
 
   try {

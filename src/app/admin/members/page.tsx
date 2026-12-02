@@ -3,6 +3,9 @@ import { redirect } from "next/navigation";
 import { getLang } from "@/lib/lang/server";
 import { getAdminContext } from "@/lib/members/auth";
 import { loadMembersAdminData } from "@/lib/members/admin-data";
+import type { MembersAdminData } from "@/lib/members/types";
+import { withUser } from "@/lib/db/client";
+import { softRead } from "@/lib/data/read";
 import { MembersAdmin } from "@/components/members/MembersAdmin";
 import { getOrCreateFamilyPin } from "@/lib/auth/family-pin";
 import { cardClass, displayFont } from "@/components/members/primitives";
@@ -14,7 +17,18 @@ export default async function AdminMembersPage() {
   const [ctx, lang] = await Promise.all([getAdminContext(), getLang()]);
   if (!ctx) redirect("/");
 
-  const data = await loadMembersAdminData(ctx.supabase, ctx.userId);
+  // As the admin (RLS decides). The loader reports its own read errors in
+  // loadError; if the database can't be reached at all, the page gets the
+  // same empty lists plus a loadError, as when every read failed before.
+  const unavailable: MembersAdminData = {
+    pending: [],
+    waitingAccess: [],
+    suggestions: [],
+    members: [],
+    people: [],
+    loadError: "Database unavailable",
+  };
+  const data = await softRead("admin/members", () => withUser(ctx.userId, (tx) => loadMembersAdminData(tx, ctx.userId)), unavailable);
   // The family PIN is shown to the owner only. The first read creates it.
   const familyPin = ctx.isSuperAdmin
     ? await getOrCreateFamilyPin().catch((e: unknown) => {
