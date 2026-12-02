@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { UserPlus, Users } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import { people as peopleTable, profiles } from "@/lib/db/schema";
+import { firstOrNull, memberRead } from "@/lib/data/read";
+import { directoryColumns } from "@/lib/data/people";
 import { getSessionUser } from "@/lib/auth/session";
 import { getLang } from "@/lib/lang/server";
 import { cn, getDisplayName } from "@/lib/utils";
@@ -16,29 +19,37 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: lang === "ar" ? "الأشخاص · شجرة العائلة" : "People · Big Fat Family Tree" };
 }
 
-const COLUMNS =
-  "id, slug, given_en, given_ar, family_name_en, family_name_ar, photo_url, gender, birth_date, death_date";
-
 /** Everyone in the family as a searchable grid: A–Z, or most recently added first. */
 export default async function PeoplePage({ searchParams }: { searchParams: SearchParams }) {
-  const [supabase, lang, sp] = await Promise.all([createClient(), getLang(), searchParams]);
+  const [lang, sp] = await Promise.all([getLang(), searchParams]);
   const sort = sp.sort === "recent" ? "recent" : "az";
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
 
   const user = await getSessionUser();
-  const [{ data: rows }, { data: profile }] = await Promise.all([
-    supabase
-      .from("people")
-      .select(COLUMNS)
-      .is("deleted_at", null)
-      .eq("is_placeholder", false)
-      .order("created_at", { ascending: false }),
-    user ? supabase.from("profiles").select("role").eq("id", user.id).single() : Promise.resolve({ data: null }),
+  const uid = user?.id;
+  const [rows, profile] = await Promise.all([
+    memberRead(
+      uid,
+      "people:list",
+      (tx) =>
+        tx
+          .select(directoryColumns)
+          .from(peopleTable)
+          .where(and(isNull(peopleTable.deleted_at), eq(peopleTable.is_placeholder, false)))
+          .orderBy(desc(peopleTable.created_at)),
+      null,
+    ),
+    memberRead(
+      uid,
+      "people:role",
+      async (tx, me) => firstOrNull(await tx.select({ role: profiles.role }).from(profiles).where(eq(profiles.id, me)).limit(2)),
+      null,
+    ),
   ]);
-  const role = (profile as { role?: string } | null)?.role;
+  const role = profile?.role;
   const canEdit = role === "admin" || role === "editor";
 
-  const people = await withSignedPhotos(supabase, (rows ?? []) as DirectoryPerson[]);
+  const people = await withSignedPhotos(null, (rows ?? []) as DirectoryPerson[]);
   if (sort === "az") {
     people.sort((a, b) => getDisplayName(a, lang).localeCompare(getDisplayName(b, lang), lang));
   }
