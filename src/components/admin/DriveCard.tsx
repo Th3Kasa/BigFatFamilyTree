@@ -25,7 +25,7 @@ const NOTICES: Record<string, { ok: boolean; text: string }> = {
   },
   cleaned: { ok: true, text: "Photos from deleted posts were moved to the Drive bin. Google empties the bin after 30 days; until then you can restore them from Drive." },
   "cleaned-partly": { ok: false, text: "Some photos were moved to the Drive bin, but Google Drive didn't take them all. Press Clean up again in a minute." },
-  "cleanup-unavailable": { ok: false, text: "Clean-up needs one more database change. Run supabase/migrations/20260604000034_bin_deleted_photos.sql in the Supabase SQL editor first." },
+  "cleanup-unavailable": { ok: false, text: "Clean-up needs one more database change: the bin_deleted_photos migration (20260604000034) has not been applied to this database yet. Apply it, then press Clean up again." },
   "bad-key": {
     ok: false,
     text: "DRIVE_TOKEN_KEY in Vercel isn't a valid key. Make a new one (32 random bytes, base64), save it in Vercel, redeploy, then connect again.",

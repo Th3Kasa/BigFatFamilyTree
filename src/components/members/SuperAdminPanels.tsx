@@ -25,8 +25,8 @@ type Lang = "ar" | "en";
 // ── Invite a member (owner only) ─────────────────────────────────────────────
 
 /**
- * Add someone by email. They get Supabase's invitation email, then land on
- * /welcome. Role, approval and the link to a person in the tree are set for them.
+ * Add someone by email. They get an invitation email with a link to set their
+ * password, then land on /welcome. Role, approval and the link to a person in the tree are set for them.
  */
 export function InviteMemberForm({
   lang,

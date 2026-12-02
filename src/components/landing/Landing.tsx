@@ -6,7 +6,7 @@ import type { Lang } from "@/lib/lang/server";
 
 /**
  * What a signed-out visitor sees at "/". It is a plain presentational component:
- * no Supabase, no queries, no family data. Strangers learn nothing about the
+ * no database, no queries, no family data. Strangers learn nothing about the
  * family until an admin lets them in.
  */
 export function Landing({ lang }: { lang: Lang }) {

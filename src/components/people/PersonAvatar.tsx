@@ -33,7 +33,7 @@ export function PersonAvatar({ person, lang, className, textClassName, alt = "" 
       style={{ background: tone.bg, color: tone.fg }}
     >
       {person.photo_url ? (
-        // eslint-disable-next-line @next/next/no-img-element -- user photos come from Supabase storage at arbitrary sizes
+        // eslint-disable-next-line @next/next/no-img-element -- user photos come from /api/photo at arbitrary sizes
         <img
           src={person.photo_url}
           alt={alt}

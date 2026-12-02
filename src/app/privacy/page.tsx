@@ -33,7 +33,7 @@ const EN: Section[] = [
   {
     title: "Where it's stored",
     body: [
-      "The site runs on Vercel. The tree, accounts and posts are stored in Supabase. Sign-in limits use Upstash. Timeline photos are stored in a Google Drive belonging to one of the family's admins (see below). Each of these services only processes the data to run this site.",
+      "The site runs on Vercel. The tree, accounts and posts are stored in a Neon database, and profile photos in Cloudflare R2. Sign-in limits use Upstash, and the site's emails are sent with Resend. Timeline photos are stored in a Google Drive belonging to one of the family's admins (see below). Each of these services only processes the data to run this site.",
     ],
   },
   {
@@ -71,7 +71,7 @@ const AR: Section[] = [
   },
   {
     title: "أين تُحفظ",
-    body: ["يعمل الموقع على Vercel. تُحفظ الشجرة والحسابات والمنشورات في Supabase. تُستخدم خدمة Upstash لحدود تسجيل الدخول. تُحفظ صور الخط الزمني في Google Drive لأحد مشرفي العائلة (انظر أدناه). تعالج كل خدمة البيانات لتشغيل هذا الموقع فقط."],
+    body: ["يعمل الموقع على Vercel. تُحفظ الشجرة والحسابات والمنشورات في قاعدة بيانات Neon، وصور الملفات الشخصية في Cloudflare R2. تُستخدم خدمة Upstash لحدود تسجيل الدخول، وتُرسل رسائل البريد الإلكتروني من الموقع عبر Resend. تُحفظ صور الخط الزمني في Google Drive لأحد مشرفي العائلة (انظر أدناه). تعالج كل خدمة البيانات لتشغيل هذا الموقع فقط."],
   },
   {
     title: "Google Drive",
