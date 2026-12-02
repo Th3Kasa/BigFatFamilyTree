@@ -51,7 +51,16 @@ done
 endgroup
 
 group "Restore"
-pg_restore --no-owner --no-privileges --exit-on-error --single-transaction -d "$TARGET" "$WORK/app.dump"
+# Neon already has schema public (pre/ scripts rely on it), so skip the dump's
+# CREATE SCHEMA public and its comment; everything else restores as dumped.
+pg_restore -l "$WORK/app.dump" > "$WORK/full.list"
+grep -vE '^[0-9]+; [0-9]+ [0-9]+ (SCHEMA - public|COMMENT - SCHEMA public) ' "$WORK/full.list" > "$WORK/restore.list" || true
+removed=$(( $(wc -l < "$WORK/full.list") - $(wc -l < "$WORK/restore.list") ))
+if [ "$removed" -lt 1 ] || [ "$removed" -gt 2 ]; then
+  echo "::error::expected to skip 1-2 public-schema entries, skipped $removed"; exit 1
+fi
+pg_restore --no-owner --no-privileges --exit-on-error --single-transaction \
+  -L "$WORK/restore.list" -d "$TARGET" "$WORK/app.dump"
 endgroup
 
 group "POST bootstrap"
