@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getLang } from "@/lib/lang/server";
-import { createClient } from "@/lib/supabase/server";
+import { eq } from "drizzle-orm";
+import { profiles } from "@/lib/db/schema";
+import { firstOrNull, memberRead } from "@/lib/data/read";
 import { getAccountUser } from "@/lib/auth/session";
 import Link from "next/link";
 import { hasRealEmail } from "@/lib/auth/pin-setup";
@@ -14,14 +16,25 @@ export const dynamic = "force-dynamic";
 export default async function ChangePinPage() {
   const lang = await getLang();
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
-  const supabase = await createClient();
   const user = await getAccountUser();
   if (!user) redirect("/login?next=/account/pin");
   // Only PIN accounts have a PIN (app_metadata can't be edited by the member).
   if (user.app_metadata?.login !== "pin") redirect("/");
   // Admins with a real email sign in by email, never by PIN: give them a password instead.
   if (hasRealEmail(user.email)) {
-    const { data: profile } = await supabase.from("profiles").select("role, is_super_admin").eq("id", user.id).maybeSingle();
+    const profile = await memberRead(
+      user.id,
+      "account/pin",
+      async (tx) =>
+        firstOrNull(
+          await tx
+            .select({ role: profiles.role, is_super_admin: profiles.is_super_admin })
+            .from(profiles)
+            .where(eq(profiles.id, user.id))
+            .limit(2),
+        ),
+      null,
+    );
     if (profile?.role === "admin" || profile?.is_super_admin) redirect("/update-password");
   }
 

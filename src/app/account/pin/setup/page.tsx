@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getLang } from "@/lib/lang/server";
-import { createClient } from "@/lib/supabase/server";
+import { eq } from "drizzle-orm";
+import { profiles } from "@/lib/db/schema";
+import { firstOrNull, memberRead } from "@/lib/data/read";
 import { getCurrentSession } from "@/lib/auth/session";
 import { SetUpPinForm } from "@/components/auth/SetUpPinForm";
 import { cardClass, displayFont, pill } from "@/components/members/primitives";
@@ -21,16 +23,33 @@ export const dynamic = "force-dynamic";
 export default async function SetUpPinPage() {
   const lang = await getLang();
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
-  const supabase = await createClient();
   const current = await getCurrentSession();
   const user = current?.user ?? null;
   if (!user) redirect("/login?next=/account/pin/setup");
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("id, role, is_super_admin, login_method, first_name, last_name, full_name, display_name, date_of_birth")
-    .eq("id", user.id)
-    .maybeSingle();
+  const profile = await memberRead(
+    user.id,
+    "account/pin/setup",
+    async (tx) =>
+      firstOrNull(
+        await tx
+          .select({
+            id: profiles.id,
+            role: profiles.role,
+            is_super_admin: profiles.is_super_admin,
+            login_method: profiles.login_method,
+            first_name: profiles.first_name,
+            last_name: profiles.last_name,
+            full_name: profiles.full_name,
+            display_name: profiles.display_name,
+            date_of_birth: profiles.date_of_birth,
+          })
+          .from(profiles)
+          .where(eq(profiles.id, user.id))
+          .limit(2),
+      ),
+    null,
+  );
   if (!profile) redirect("/");
 
   const verdict = canSetUpPin({

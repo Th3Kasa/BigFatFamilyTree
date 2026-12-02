@@ -27,7 +27,6 @@ vi.mock("@/lib/actions/people", () => ({
   updatePersonPhoto: vi.fn(),
 }));
 vi.mock("@/lib/actions/relationships", () => ({ deleteRelationship: vi.fn(), updateRelationshipStatus: vi.fn() }));
-vi.mock("@/lib/supabase/client", () => ({ createClient: vi.fn() }));
 const saveChildrenOrder = vi.fn(async () => ({ success: true }));
 vi.mock("@/lib/actions/canvas", () => ({ saveChildrenOrder }));
 
