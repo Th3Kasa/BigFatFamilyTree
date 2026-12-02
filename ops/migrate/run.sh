@@ -10,6 +10,8 @@ case "$MODE" in
 esac
 export MIGRATE_TARGET_URL="$TARGET"
 SRC="${SUPABASE_DB_URL:?SUPABASE_DB_URL not set}"
+# Never hand a malformed URI to pg tools: their errors echo parts of it.
+node ops/migrate/check-urls.mjs SUPABASE_DB_URL MIGRATE_TARGET_URL
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 PSQL=(psql -X -q -v ON_ERROR_STOP=1)
