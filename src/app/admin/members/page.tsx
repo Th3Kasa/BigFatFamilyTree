@@ -14,7 +14,7 @@ export default async function AdminMembersPage() {
   const [ctx, lang] = await Promise.all([getAdminContext(), getLang()]);
   if (!ctx) redirect("/");
 
-  const data = await loadMembersAdminData(ctx.supabase);
+  const data = await loadMembersAdminData(ctx.supabase, ctx.userId);
   // The family PIN is shown to the owner only. The first read creates it.
   const familyPin = ctx.isSuperAdmin
     ? await getOrCreateFamilyPin().catch((e: unknown) => {
