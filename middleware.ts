@@ -93,6 +93,11 @@ async function sessionFor(request: NextRequest): Promise<{ userId: string | null
   }
 }
 
+/**
+ * Append Better Auth's Set-Cookie headers. Call it LAST on a response: any later
+ * res.cookies.set/delete rewrites the Set-Cookie list from its own copy and
+ * would drop these.
+ */
 function withCookies(res: NextResponse, setCookies: string[]): NextResponse {
   for (const c of setCookies) res.headers.append("Set-Cookie", c);
   return res;
@@ -173,12 +178,12 @@ export async function middleware(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/welcome";
     url.search = "";
-    const redirect = withCookies(NextResponse.redirect(url), setCookies);
+    const redirect = NextResponse.redirect(url);
     if (clearCookie) redirect.cookies.delete(APPROVAL_COOKIE);
-    return applySecurityHeaders(redirect);
+    return applySecurityHeaders(withCookies(redirect, setCookies));
   }
 
-  const response = withCookies(NextResponse.next(), setCookies);
+  const response = NextResponse.next();
   if (cookieToSet) {
     response.cookies.set(APPROVAL_COOKIE, cookieToSet, {
       httpOnly: true,
@@ -189,7 +194,7 @@ export async function middleware(request: NextRequest) {
     });
   }
   if (clearCookie) response.cookies.delete(APPROVAL_COOKIE);
-  return applySecurityHeaders(response);
+  return applySecurityHeaders(withCookies(response, setCookies));
 }
 
 export const config = {

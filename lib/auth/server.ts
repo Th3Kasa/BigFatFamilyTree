@@ -105,6 +105,24 @@ export async function passwordSignInAllowed(userId: string): Promise<boolean> {
   }
 }
 
+/** The two credential calls the rehash needs (Better Auth's internal adapter has both). */
+export type CredentialStore = {
+  findCredentialAccount(userId: string): Promise<{ password?: string | null } | null>;
+  updatePassword(userId: string, hash: string): Promise<unknown>;
+};
+
+/**
+ * After a successful email + password sign-in: if the stored hash is still
+ * Supabase's bcrypt, replace it with scrypt of the same password. Returns
+ * whether it rewrote anything. Only called once the password was verified.
+ */
+export async function rehashLegacyCredential(store: CredentialStore, userId: string, password: string): Promise<boolean> {
+  const credential = await store.findCredentialAccount(userId);
+  if (!credential?.password || !isLegacyBcryptHash(credential.password)) return false;
+  await store.updatePassword(userId, await hashPassword(password));
+  return true;
+}
+
 function createAuth() {
   const e = env();
   const isProduction = process.env.NODE_ENV === "production";
@@ -225,10 +243,7 @@ function createAuth() {
         // First sign-in since the move from Supabase: replace the bcrypt hash.
         // Best effort; the sign-in itself has already succeeded.
         try {
-          const credential = await ctx.context.internalAdapter.findCredentialAccount(signedIn);
-          if (credential?.password && isLegacyBcryptHash(credential.password)) {
-            await ctx.context.internalAdapter.updatePassword(signedIn, await hashPassword(password));
-          }
+          await rehashLegacyCredential(ctx.context.internalAdapter, signedIn, password);
         } catch (err) {
           console.error("[auth] bcrypt rehash failed:", err instanceof Error ? err.message : err);
         }
