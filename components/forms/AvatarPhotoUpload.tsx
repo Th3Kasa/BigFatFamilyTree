@@ -5,15 +5,10 @@ import { useRouter } from "next/navigation";
 import { Camera, Loader2, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { createClient } from "@/lib/supabase/client";
 import { updatePersonPhoto } from "@/lib/actions/people";
-
-const MIME_TO_EXT: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-};
+import { putToSignedUrl } from "@/lib/media/upload-client";
+import { photoLink } from "@/lib/storage/sign";
+import { finishPhotoUpload, startPhotoUpload } from "@/lib/storage/upload-actions";
 
 type Props = {
   personId: string;
@@ -54,25 +49,38 @@ export function AvatarPhotoUpload({
     const blobUrl = URL.createObjectURL(file);
     setOptimisticUrl(blobUrl);
 
-    const ext = MIME_TO_EXT[file.type] ?? "jpg";
-    const path = `${personId}/${crypto.randomUUID()}.${ext}`;
-    const supabase = createClient();
+    // The server names the file (in this person's folder) and signs an upload
+    // URL for exactly this type and size, after checking this member may edit
+    // the person; the browser sends the file straight to storage, then the
+    // server checks what arrived.
+    let upErr: string | null;
+    let path: string | null = null;
+    try {
+      const started = await startPhotoUpload({ personId, contentType: file.type, size: file.size });
+      if (started.ok) {
+        path = started.path;
+        upErr = await putToSignedUrl(started.uploadUrl, file, file.type);
+        if (!upErr) {
+          const done = await finishPhotoUpload(started.path);
+          upErr = done.ok ? null : done.error;
+        }
+      } else {
+        upErr = started.error;
+      }
+    } catch {
+      upErr = "Upload failed. Please try again.";
+    }
 
-    const { error: upErr } = await supabase.storage
-      .from("photos")
-      .upload(path, file, { upsert: false });
-
-    if (upErr) {
-      setError(upErr.message);
+    if (upErr || !path) {
+      setError(upErr ?? "Upload failed. Please try again.");
       setOptimisticUrl(currentUrl);
       setBusy(false);
       URL.revokeObjectURL(blobUrl);
       return;
     }
 
-    // The bucket is private: save the path, and show a short-lived signed URL meanwhile.
-    const { data: signed } = await supabase.storage.from("photos").createSignedUrl(path, 3600);
-    const shownUrl = signed?.signedUrl ?? blobUrl;
+    // The bucket is private: save the path, and show the site's own photo link meanwhile.
+    const shownUrl = photoLink(path) ?? blobUrl;
 
     const result = await updatePersonPhoto(personId, path);
     URL.revokeObjectURL(blobUrl);

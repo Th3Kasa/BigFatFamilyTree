@@ -1,5 +1,6 @@
 // Browser side of photo uploads: make the smaller timeline copy, then send a
 // file to /api/media/upload/[id] in chunks (the server forwards them to Drive).
+// Profile photos instead go straight to storage with a presigned URL.
 
 import { DISPLAY_LONG_EDGE, MAX_DISPLAY_BYTES, UPLOAD_CHUNK_BYTES } from "./limits";
 
@@ -61,6 +62,24 @@ export async function uploadInChunks(uploadId: string, blob: Blob, onBytes: (sen
     start = typeof json.received === "number" ? json.received : start + chunk.size;
     retries = 0;
     onBytes(start);
+  }
+}
+
+/**
+ * PUT one file to a presigned storage URL (from startPhotoUpload). The URL
+ * signs the content type and exact size, so the file goes as is, with the
+ * same type the server was told. Resolves to an error message, or null when
+ * the upload landed.
+ */
+export async function putToSignedUrl(url: string, file: Blob, contentType: string): Promise<string | null> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url, { method: "PUT", headers: { "content-type": contentType }, body: file });
+      return res.ok ? null : "Upload failed. Please try again.";
+    } catch {
+      if (attempt >= 3) return "The connection dropped. Please try again.";
+      await new Promise((r) => setTimeout(r, 1000 * attempt));
+    }
   }
 }
 

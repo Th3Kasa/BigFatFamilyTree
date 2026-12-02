@@ -1,20 +1,14 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { putToSignedUrl } from "@/lib/media/upload-client";
+import { finishPhotoUpload, startPhotoUpload } from "@/lib/storage/upload-actions";
 
 type Props = {
   currentUrl: string | null;
   /** The new photo's storage path, or null when the photo was removed (blank card). */
   onUpload: (url: string | null) => void;
   lang?: "ar" | "en";
-};
-
-const MIME_TO_EXT: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
 };
 
 export function PhotoUpload({ currentUrl, onUpload, lang = "en" }: Props) {
@@ -42,21 +36,34 @@ export function PhotoUpload({ currentUrl, onUpload, lang = "en" }: Props) {
     blobUrlRef.current = blobUrl;
     setPreview(blobUrl);
 
-    const ext = MIME_TO_EXT[file.type] ?? "jpg";
-    const path = `${crypto.randomUUID()}.${ext}`;
+    // The server names the file and signs an upload URL for exactly this type
+    // and size; the browser sends the file straight to storage, then the
+    // server checks what arrived.
+    let upErr: string | null;
+    let path: string | null = null;
+    try {
+      const started = await startPhotoUpload({ contentType: file.type, size: file.size });
+      if (started.ok) {
+        path = started.path;
+        upErr = await putToSignedUrl(started.uploadUrl, file, file.type);
+        if (!upErr) {
+          const done = await finishPhotoUpload(started.path);
+          upErr = done.ok ? null : done.error;
+        }
+      } else {
+        upErr = started.error;
+      }
+    } catch {
+      upErr = "Upload failed. Please try again.";
+    }
 
-    const supabase = createClient();
-    const { error: upErr } = await supabase.storage
-      .from("photos")
-      .upload(path, file, { upsert: false });
-
-    if (upErr) {
-      setError(upErr.message);
+    if (upErr || !path) {
+      setError(upErr ?? "Upload failed. Please try again.");
       setUploading(false);
       return;
     }
 
-    // The bucket is private: the form stores the path; pages sign it when they render.
+    // The bucket is private: the form stores the path; pages link to /api/photo when they render.
     onUpload(path);
     setUploading(false);
   }
