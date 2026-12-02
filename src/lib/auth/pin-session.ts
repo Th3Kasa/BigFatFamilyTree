@@ -1,16 +1,28 @@
 import "server-only";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { headers } from "next/headers";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { createClient } from "@/lib/supabase/server";
-import { createServiceClient } from "@/lib/supabase/service";
 import { env } from "@/lib/env";
+import { getSessionUser } from "@/lib/auth/session";
+import {
+  accountEmail,
+  checkPin,
+  createPinMember,
+  DUMMY_ID,
+  findPinProfileId,
+  listPinCandidates,
+  readLoginMethod,
+  readRoleFlags,
+  replaceOwnPin,
+  saveBirthdayIfMissing,
+  signInPinAccount,
+  startPinSession,
+} from "@/lib/auth/pin-accounts";
 import { checkLimitStrict, refundLimit, resetLimit } from "@/lib/ratelimit";
 import { writeAudit } from "@/lib/members/account-admin";
 import { getOrCreateFamilyPin } from "@/lib/auth/family-pin";
-import { constantTimeEqual, derivePinPassword, memberEmail } from "@/lib/auth/pin-crypto";
+import { constantTimeEqual, memberEmail } from "@/lib/auth/pin-crypto";
 import { accountLockKey, remainingDelayMs } from "@/lib/auth/pin-lockout";
-import { checkJoinName, firstNameKey, resolvePinCandidates, type PinCandidate } from "@/lib/auth/pin-resolve";
+import { checkJoinName, firstNameKey, resolvePinCandidates } from "@/lib/auth/pin-resolve";
 import { issueJoinTicket, verifyJoinTicket } from "@/lib/auth/join-ticket";
 import { isPlaceholderEmail } from "@/lib/auth/pin-setup";
 import {
@@ -24,7 +36,6 @@ import {
   changePinSchema,
   firstIssueCode,
   familyPinSchema,
-  isDuplicateIdentityError,
   makeNameKey,
   normaliseName,
   pinJoinSchema,
@@ -39,7 +50,8 @@ import {
   type PinSignInInput,
 } from "@/lib/auth/pin-validation";
 
-// PIN sign-in, join and change. Server-only: uses the service-role key.
+// PIN sign-in, join and change. Server-only. The database and credential work
+// (app_service, Better Auth) lives in lib/auth/pin-accounts.ts; the rules live here.
 //
 // Rules this file keeps:
 //  * a PIN is never logged, stored, put in a URL, an error or an audit entry;
@@ -52,8 +64,6 @@ export type PinResult = { ok: true; redirectTo: string } | { ok: false; code: Pi
 
 const fail = (code: PinMessageCode, lang: Lang): PinResult => ({ ok: false, code, error: pinMessage(code, lang) });
 
-/** Used when no account matches, so the work done is the same either way. */
-const DUMMY_ID = "00000000-0000-4000-8000-000000000000";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -121,25 +131,20 @@ export async function clearPinLockout(lockId: string): Promise<void> {
  */
 function signInEmail(profileId: string | null): Promise<string> {
   if (!profileId) return Promise.resolve(memberEmail(DUMMY_ID));
-  return createServiceClient()
-    .auth.admin.getUserById(profileId)
-    .then(({ data }) => data.user?.email ?? memberEmail(DUMMY_ID))
+  return accountEmail(profileId)
+    .then((email) => email ?? memberEmail(DUMMY_ID))
     .catch(() => memberEmail(DUMMY_ID));
 }
 
-/** Supabase refused for a reason that is not "wrong password" (its own rate limit, an outage). */
-const notACredentialError = (status: number | undefined) => (status ?? 0) === 429 || (status ?? 0) >= 500;
-
+/** The account with this identity; a read failure counts as "no account" (the generic message follows). */
 async function findPinProfile(nameKey: string, dateOfBirth: string): Promise<PinProfile | null> {
-  const svc = createServiceClient();
-  const { data } = await svc
-    .from("profiles")
-    .select("id")
-    .eq("name_key", nameKey)
-    .eq("date_of_birth", dateOfBirth)
-    .eq("login_method", "pin")
-    .maybeSingle();
-  return (data as PinProfile | null) ?? null;
+  try {
+    const id = await findPinProfileId(nameKey, dateOfBirth);
+    return id ? { id } : null;
+  } catch (e) {
+    console.error("[pin-signin] account lookup failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
 }
 
 // ── sign in ──────────────────────────────────────────────────────────────────
@@ -149,7 +154,6 @@ export async function signInWithPin(raw: PinSignInInput, lang: Lang): Promise<Pi
   const parsed = pinSignInSchema.safeParse(raw);
   if (!parsed.success) return fail(firstIssueCode(parsed.error), lang);
   const { firstName, lastName, dateOfBirth, pin } = parsed.data;
-  const secret = env().SUPABASE_SERVICE_ROLE_KEY;
 
   const nameKey = lastName && dateOfBirth ? makeNameKey(firstName, lastName) : null;
   // Read-only lookups start now and run while the limits below are taken; no
@@ -166,7 +170,7 @@ export async function signInWithPin(raw: PinSignInInput, lang: Lang): Promise<Pi
 
   // New-device sign-in by first name (+ optional last name / birthday).
   if (!nameKey || !dateOfBirth || !lookup) {
-    return signInByFirstName({ firstName, lastName, dateOfBirth, pin, startedAt, lang, secret });
+    return signInByFirstName({ firstName, lastName, dateOfBirth, pin, startedAt, lang });
   }
 
   // 2. Per account, keyed on the normalised name + birthday (the same key the
@@ -181,22 +185,9 @@ export async function signInWithPin(raw: PinSignInInput, lang: Lang): Promise<Pi
 
   // 3 + 4. The account (looked up above) and the derived password.
   const { profile, email } = await lookup;
-  const result = await attemptPinSignIn({ profile, email, lockId, gate, pin, startedAt, lang, secret });
+  const result = await attemptPinSignIn({ profile, email, lockId, gate, pin, startedAt, lang });
   if (result.ok && profile) await rememberDevice(profile.id);
   return result;
-}
-
-/** Every PIN account's identity (a few hundred rows at most). Null when the database could not be read. */
-async function listPinCandidates(): Promise<PinCandidate[] | null> {
-  const { data, error } = await createServiceClient()
-    .from("profiles")
-    .select("id, first_name, name_key, date_of_birth")
-    .eq("login_method", "pin");
-  if (error) {
-    console.error("[pin] could not list PIN accounts:", error.message);
-    return null;
-  }
-  return (data ?? []) as PinCandidate[];
 }
 
 /**
@@ -230,9 +221,8 @@ async function signInByFirstName(args: {
   pin: string;
   startedAt: number;
   lang: Lang;
-  secret: string;
 }): Promise<PinResult> {
-  const { firstName, lastName, dateOfBirth, pin, startedAt, lang, secret } = args;
+  const { firstName, lastName, dateOfBirth, pin, startedAt, lang } = args;
   const fkey = firstNameKey(firstName);
 
   // Read-only: list the accounts while the first-name limits are taken.
@@ -269,7 +259,7 @@ async function signInByFirstName(args: {
     return fail(gate.code, lang);
   }
 
-  const result = await attemptPinSignIn({ profile, email: await email, lockId, gate, pin, startedAt, lang, secret });
+  const result = await attemptPinSignIn({ profile, email: await email, lockId, gate, pin, startedAt, lang });
   if (result.ok && profile) {
     await rememberDevice(profile.id);
     // Reached through the "no birthday" fallback: keep the birthday they just
@@ -284,13 +274,10 @@ async function signInByFirstName(args: {
 
 /** Best effort: skipped if another account already has this name + birthday. */
 async function saveFallbackBirthday(profile: { id: string; name_key: string }, dateOfBirth: string): Promise<void> {
-  const { error } = await createServiceClient()
-    .from("profiles")
-    .update({ date_of_birth: dateOfBirth })
-    .eq("id", profile.id)
-    .is("date_of_birth", null);
-  if (error) {
-    if (!isDuplicateIdentityError(error)) console.error("[pin-signin] could not save the birthday:", error.message);
+  try {
+    if ((await saveBirthdayIfMissing(profile.id, dateOfBirth)) !== "saved") return;
+  } catch (e) {
+    console.error("[pin-signin] could not save the birthday:", e instanceof Error ? e.message : e);
     return;
   }
   // Its lockout key moves from (name, no birthday) to (name, birthday).
@@ -315,9 +302,8 @@ async function attemptPinSignIn(args: {
   pin: string;
   startedAt: number;
   lang: Lang;
-  secret: string;
 }): Promise<PinResult> {
-  const { profile, email, lockId, gate, pin, startedAt, lang, secret } = args;
+  const { profile, email, lockId, gate, pin, startedAt, lang } = args;
   // An admin's PIN is never tried: the attempt runs against the placeholder
   // account instead, so a right PIN fails exactly like a wrong one. If the role
   // can't be read, nothing is tried (and the try is not counted against them).
@@ -330,13 +316,11 @@ async function attemptPinSignIn(args: {
   const emailOnly = kind === "admin";
   const userId = profile && !emailOnly ? profile.id : DUMMY_ID;
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword({
-    email: emailOnly ? memberEmail(DUMMY_ID) : email,
-    password: derivePinPassword(userId, pin, secret),
-  });
+  // The derived password is checked (current key, then the pre-migration one,
+  // which is rewritten on success) and the session started in pin-accounts.ts.
+  const outcome = await signInPinAccount(userId, emailOnly ? memberEmail(DUMMY_ID) : email, pin);
 
-  if (!error && profile && !emailOnly) {
+  if (outcome === "ok" && profile && !emailOnly) {
     // Forget the failed tries during the response-time padding, which runs anyway.
     await Promise.all([clearPinLockout(lockId), padTo(startedAt)]);
     return { ok: true, redirectTo: "/" };
@@ -344,7 +328,7 @@ async function attemptPinSignIn(args: {
 
   // Failure (already counted). The day's last try on a real account
   // is recorded for the admins: someone may be guessing that member's PIN.
-  if (profile && gate.lastDay && !notACredentialError(error?.status)) {
+  if (profile && gate.lastDay && outcome !== "busy") {
     await writeAudit({
       actorId: profile.id,
       rowId: profile.id,
@@ -354,7 +338,7 @@ async function attemptPinSignIn(args: {
     });
   }
   await padTo(startedAt);
-  if (error && notACredentialError(error.status)) return fail("busy", lang);
+  if (outcome === "busy") return fail("busy", lang);
   if (gate.lastDay) return fail("locked_day", lang);
   if (gate.lastShort) return fail("locked", lang);
   return fail("generic_signin", lang);
@@ -369,13 +353,12 @@ async function attemptPinSignIn(args: {
  */
 async function pinAccountKind(profileId: string, email: string): Promise<"admin" | "member" | "unknown"> {
   if (isPlaceholderEmail(email)) return "member";
-  const { data, error } = await createServiceClient()
-    .from("profiles")
-    .select("role, is_super_admin")
-    .eq("id", profileId)
-    .maybeSingle();
-  if (error) return "unknown";
-  const row = data as { role?: string; is_super_admin?: boolean } | null;
+  let row: { role?: string; is_super_admin?: boolean } | null;
+  try {
+    row = await readRoleFlags(profileId);
+  } catch {
+    return "unknown";
+  }
   return row?.role === "admin" || row?.is_super_admin ? "admin" : "member";
 }
 
@@ -394,7 +377,6 @@ export async function signInWithDevice(rawPin: string, lang: Lang): Promise<PinR
   const parsed = pinSchema.safeParse(rawPin);
   if (!parsed.success) return fail("pin_format", lang);
   const pin = parsed.data;
-  const secret = env().SUPABASE_SERVICE_ROLE_KEY;
 
   // Read-only: find the device while the IP limit is taken.
   const deviceLookup = lookupRememberedDevice();
@@ -428,7 +410,7 @@ export async function signInWithDevice(rawPin: string, lang: Lang): Promise<PinR
     return fail(gate.code, lang);
   }
 
-  const result = await attemptPinSignIn({ profile: { id: device.profileId }, email, lockId, gate, pin, startedAt, lang, secret });
+  const result = await attemptPinSignIn({ profile: { id: device.profileId }, email, lockId, gate, pin, startedAt, lang });
   if (result.ok) await touchDevice(device.deviceId);
   return result;
 }
@@ -464,13 +446,13 @@ export async function checkFamilyPinForJoin(rawFamilyPin: string, lang: Lang): P
     return failStep("failed", lang);
   }
   if (!constantTimeEqual(parsed.data, expected)) return failStep("family_pin_wrong", lang);
-  return { ok: true, ticket: issueJoinTicket(expected, env().SUPABASE_SERVICE_ROLE_KEY) };
+  return { ok: true, ticket: issueJoinTicket(expected, env().APP_HMAC_SECRET) };
 }
 
 /** The ticket is valid for the current family PIN. */
 async function ticketIsValid(ticket: string): Promise<boolean | "unavailable"> {
   try {
-    return verifyJoinTicket(ticket, await getOrCreateFamilyPin(), env().SUPABASE_SERVICE_ROLE_KEY);
+    return verifyJoinTicket(ticket, await getOrCreateFamilyPin(), env().APP_HMAC_SECRET);
   } catch (e) {
     console.error("[pin-join] family PIN unavailable:", e instanceof Error ? e.message : e);
     return "unavailable";
@@ -505,7 +487,6 @@ export async function joinWithPin(raw: PinJoinInput, lang: Lang): Promise<PinRes
   const parsed = pinJoinSchema.safeParse(raw);
   if (!parsed.success) return fail(firstIssueCode(parsed.error), lang);
   const { ticket, firstName, dateOfBirth, pin } = parsed.data;
-  const secret = env().SUPABASE_SERVICE_ROLE_KEY;
 
   // Cap how many accounts one connection can try to create.
   const ipCheck = await checkLimitStrict("pinIp", sha(`ip:${await clientIp()}`));
@@ -536,64 +517,17 @@ export async function joinWithPin(raw: PinJoinInput, lang: Lang): Promise<PinRes
   if (joinCheck.unavailable) return fail("busy", lang);
   if (!joinCheck.success) return fail("too_many_ip", lang);
 
-  const svc = createServiceClient();
-  // The password starts as random bytes nobody knows; the real (derived) one is
-  // set as soon as we know the user id, which the derivation needs.
-  const { data: created, error: createErr } = await svc.auth.admin.createUser({
-    email: memberEmail(),
-    email_confirm: true,
-    password: randomBytes(32).toString("base64url"),
-    user_metadata: {
-      full_name: firstName,
-      first_name: firstName,
-      ...(dob ? { date_of_birth: dob } : {}),
-      login: "pin",
-    },
-    // app_metadata cannot be set from a browser; handle_new_user trusts only this.
-    app_metadata: { login: "pin", name_key: nameKey },
-  });
-  if (createErr || !created.user) {
-    if (isDuplicateIdentityError(createErr)) return fail(raceCode, lang);
-    // GoTrue reports a trigger's unique violation as a plain "Database error":
-    // look again in case someone with this name joined at the same moment.
+  // The user, its credential (the PIN's derived password) and the PIN profile
+  // are created in one transaction (pin-accounts.ts), so a lost race leaves nothing.
+  const created = await createPinMember({ firstName, dateOfBirth: dob, nameKey, pin });
+  if (!created.ok) {
+    if (created.reason === "duplicate") return fail(raceCode, lang);
+    // Look again in case someone with this name joined at the same moment.
     const now = await listPinCandidates();
     if (now && checkJoinName(now, firstName, dateOfBirth).kind !== "free") return fail(raceCode, lang);
-    console.error("[pin-join] createUser failed:", createErr?.message);
     return fail("failed", lang);
   }
-  const userId = created.user.id;
-
-  // GoTrue can insert the auth row before app_metadata is on it, so
-  // handle_new_user may have built a plain email profile. Stamp the PIN
-  // identity here (service role) so sign-in, which looks up PIN profiles, finds it.
-  const { error: profileErr } = await svc
-    .from("profiles")
-    .update({
-      login_method: "pin",
-      name_key: nameKey,
-      first_name: firstName,
-      last_name: null,
-      date_of_birth: dob,
-      full_name: firstName,
-      display_name: firstName,
-      email: null,
-    })
-    .eq("id", userId);
-  if (profileErr) {
-    await svc.auth.admin.deleteUser(userId);
-    if (isDuplicateIdentityError(profileErr)) return fail(raceCode, lang);
-    console.error("[pin-join] could not mark the profile as PIN:", profileErr.message);
-    return fail("failed", lang);
-  }
-
-  const { error: pwErr } = await svc.auth.admin.updateUserById(userId, {
-    password: derivePinPassword(userId, pin, secret),
-  });
-  if (pwErr) {
-    console.error("[pin-join] could not set the password:", pwErr.message);
-    await svc.auth.admin.deleteUser(userId);
-    return fail("failed", lang);
-  }
+  const userId = created.userId;
 
   await writeAudit({
     actorId: userId,
@@ -603,14 +537,9 @@ export async function joinWithPin(raw: PinJoinInput, lang: Lang): Promise<PinRes
     after: { event: "pin_join", name: firstName },
   });
 
-  const supabase = await createClient();
-  const { error: signInErr } = await supabase.auth.signInWithPassword({
-    email: created.user.email ?? "",
-    password: derivePinPassword(userId, pin, secret),
-  });
-  if (signInErr) {
+  if (!(await startPinSession(userId, created.email, pin))) {
     // The account exists; they can sign in by hand.
-    console.error("[pin-join] auto sign-in failed:", signInErr.message);
+    console.error("[pin-join] auto sign-in failed");
     return fail("failed", lang);
   }
   await rememberDevice(userId);
@@ -623,17 +552,17 @@ export async function changeOwnPin(raw: ChangePinInput, lang: Lang): Promise<Pin
   const parsed = changePinSchema.safeParse(raw);
   if (!parsed.success) return fail(firstIssueCode(parsed.error), lang);
   const { oldPin, newPin } = parsed.data;
-  const secret = env().SUPABASE_SERVICE_ROLE_KEY;
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
   if (!user?.email) return fail("not_signed_in", lang);
 
-  const svc = createServiceClient();
-  const { data: profile } = await svc.from("profiles").select("id, login_method").eq("id", user.id).maybeSingle();
-  if ((profile as { login_method?: string } | null)?.login_method !== "pin") return fail("failed", lang);
+  let loginMethod: string | null;
+  try {
+    loginMethod = await readLoginMethod(user.id);
+  } catch {
+    return fail("busy", lang);
+  }
+  if (loginMethod !== "pin") return fail("failed", lang);
   // A PIN an admin could never sign in with is not worth setting.
   if ((await pinAccountKind(user.id, user.email)) !== "member") return fail("admin_email_only", lang);
 
@@ -641,29 +570,25 @@ export async function changeOwnPin(raw: ChangePinInput, lang: Lang): Promise<Pin
   const gate = await takeAttempt(lockId);
   if (!gate.ok) return fail(gate.code, lang);
 
-  // Check the current PIN on a throwaway client so this session's cookies are untouched.
-  const e = env();
-  const probe = createSupabaseClient(e.NEXT_PUBLIC_SUPABASE_URL, e.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const { error: oldErr } = await probe.auth.signInWithPassword({
-    email: user.email,
-    password: derivePinPassword(user.id, oldPin, secret),
-  });
-  if (oldErr) {
-    if (notACredentialError(oldErr.status)) return fail("busy", lang);
+  // Check the current PIN against the stored password (either derivation);
+  // this session is untouched.
+  let old: "current" | "legacy" | "wrong";
+  try {
+    old = await checkPin(user.id, oldPin);
+  } catch {
+    return fail("busy", lang);
+  }
+  if (old === "wrong") {
     return fail(gate.lastDay ? "locked_day" : gate.lastShort ? "locked" : "old_pin_wrong", lang);
   }
 
-  const { error: updErr } = await svc.auth.admin.updateUserById(user.id, {
-    password: derivePinPassword(user.id, newPin, secret),
-  });
-  if (updErr) {
-    console.error("[pin-change] update failed:", updErr.message);
+  try {
+    // The new PIN is always stored with the new derivation; the flag clears with it.
+    await replaceOwnPin(user.id, newPin);
+  } catch (e) {
+    console.error("[pin-change] update failed:", e instanceof Error ? e.message : e);
     return fail("failed", lang);
   }
-  // Service role is a backend role, so the profiles guard allows this.
-  await svc.from("profiles").update({ pin_must_change: false }).eq("id", user.id);
   await clearPinLockout(lockId);
   await writeAudit({
     actorId: user.id,

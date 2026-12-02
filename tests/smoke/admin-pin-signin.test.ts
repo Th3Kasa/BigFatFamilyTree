@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { derivePinPassword } from "@/lib/auth/pin-crypto";
 import { canSetUpPin } from "@/lib/auth/pin-setup";
 
 // Admins and the owner sign in by email: their PIN is never tried, so a right
@@ -25,7 +24,7 @@ const cleared = vi.fn();
 
 vi.mock("next/headers", () => ({ headers: async () => new Map([["x-forwarded-for", "10.0.0.1"]]) }));
 vi.mock("@/lib/env", () => ({
-  env: () => ({ SUPABASE_SERVICE_ROLE_KEY: SECRET, NEXT_PUBLIC_SUPABASE_URL: "x", NEXT_PUBLIC_SUPABASE_ANON_KEY: "y" }),
+  env: () => ({ APP_HMAC_SECRET: SECRET, PIN_PEPPER_LEGACY: "legacy-secret" }),
 }));
 vi.mock("@/lib/ratelimit", () => ({
   checkLimitStrict: async (key: string, id: string) => {
@@ -36,34 +35,25 @@ vi.mock("@/lib/ratelimit", () => ({
   refundLimit: async (key: string) => void refunds.push(key),
   resetLimit: async () => undefined,
 }));
-vi.mock("@/lib/supabase/service", () => ({
-  createServiceClient: () => ({
-    from: () => {
-      const filters: Array<(r: Row) => boolean> = [];
-      let roleRead = false;
-      const q = {
-        select: (cols: string) => ((roleRead = cols.includes("is_super_admin")), q),
-        is: () => q,
-        eq: (k: keyof Row, v: unknown) => (filters.push((r) => r[k] === v), q),
-        maybeSingle: async () =>
-          state.profilesDown && roleRead ? { data: null, error: { message: "down" } } : { data: ROWS.find((r) => filters.every((f) => f(r))) ?? null, error: null },
-        then: (res: (v: unknown) => unknown) => res({ data: ROWS.filter((r) => filters.every((f) => f(r))), error: null }),
-      };
-      return q;
-    },
-    auth: { admin: { getUserById: async (id: string) => ({ data: { user: { email: EMAILS[id] } } }) } },
-  }),
-}));
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: {
-      signInWithPassword: async ({ email, password }: { email: string; password: string }) => {
-        signIns.push(email);
-        const hit = ROWS.find((r) => EMAILS[r.id] === email);
-        return hit && password === derivePinPassword(hit.id, PIN, SECRET) ? { error: null } : { error: { status: 400, message: "Invalid login credentials" } };
-      },
-    },
-  }),
+// The account/credential half (pin-accounts.ts) over ROWS: every account's PIN
+// is PIN; signIns records which account a credential check was made for.
+vi.mock("@/lib/auth/session", () => ({ getSessionUser: async () => null }));
+vi.mock("@/lib/auth/pin-accounts", () => ({
+  DUMMY_ID: "00000000-0000-4000-8000-000000000000",
+  findPinProfileId: async (nameKey: string, dob: string) =>
+    ROWS.find((r) => r.name_key === nameKey && r.date_of_birth === dob && r.login_method === "pin")?.id ?? null,
+  listPinCandidates: async () => ROWS.map(({ id, first_name, name_key, date_of_birth }) => ({ id, first_name, name_key, date_of_birth })),
+  accountEmail: async (id: string) => EMAILS[id] ?? null,
+  readRoleFlags: async (id: string) => {
+    if (state.profilesDown) throw new Error("down");
+    const r = ROWS.find((x) => x.id === id);
+    return r ? { role: r.role, is_super_admin: r.is_super_admin } : null;
+  },
+  signInPinAccount: async (userId: string, email: string, pin: string) => {
+    signIns.push(email);
+    const hit = ROWS.find((r) => EMAILS[r.id] === email);
+    return hit && hit.id === userId && pin === PIN ? "ok" : "wrong";
+  },
 }));
 vi.mock("@/lib/members/account-admin", () => ({ writeAudit: async () => undefined }));
 vi.mock("@/lib/auth/family-pin", () => ({ getOrCreateFamilyPin: async () => "123456" }));
