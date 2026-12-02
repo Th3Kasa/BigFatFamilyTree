@@ -5,7 +5,7 @@ import { claimWords, hasFullName } from "@/lib/members/claim-query";
 import { isExternalPhotoUrl, normalizePhotoValue, photoStoragePath } from "@/lib/storage/photo-path";
 import { photoLink, signPhotoValues, signRowPhotos } from "@/lib/storage/sign";
 import { personSchema } from "@/lib/validation/people";
-import { DEFAULT_SITE_URL, inviteRedirectUrl } from "@/lib/members/account-admin";
+import { DEFAULT_SITE_URL, inviteLink, inviteRedirectUrl } from "@/lib/members/account-admin";
 
 const root = path.resolve(__dirname, "../..");
 const read = (p: string) => readFileSync(path.join(root, p), "utf8");
@@ -168,13 +168,21 @@ describe("invite redirect never uses the Host header", () => {
   it("falls back to the production site", () => {
     const prev = process.env.NEXT_PUBLIC_APP_URL;
     delete process.env.NEXT_PUBLIC_APP_URL;
-    expect(inviteRedirectUrl()).toBe(`${DEFAULT_SITE_URL}/auth/callback?next=/welcome`);
+    expect(inviteRedirectUrl()).toBe(`${DEFAULT_SITE_URL}/update-password`);
     process.env.NEXT_PUBLIC_APP_URL = "https://staging.example.com/";
-    expect(inviteRedirectUrl()).toBe("https://staging.example.com/auth/callback?next=/welcome");
+    expect(inviteRedirectUrl()).toBe("https://staging.example.com/update-password");
     process.env.NEXT_PUBLIC_APP_URL = "javascript:alert(1)";
-    expect(inviteRedirectUrl()).toBe(`${DEFAULT_SITE_URL}/auth/callback?next=/welcome`);
+    expect(inviteRedirectUrl()).toBe(`${DEFAULT_SITE_URL}/update-password`);
     if (prev === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
     else process.env.NEXT_PUBLIC_APP_URL = prev;
+  });
+  it("the emailed link goes to this site's Better Auth reset endpoint, then the landing path", () => {
+    const link = new URL(inviteLink(`${DEFAULT_SITE_URL}/update-password`, "tok_123-abc"));
+    expect(link.origin).toBe(DEFAULT_SITE_URL);
+    expect(link.pathname).toBe("/api/auth/reset-password/tok_123-abc");
+    expect(link.searchParams.get("callbackURL")).toBe("/update-password");
+    // A token can't break out of its path segment.
+    expect(new URL(inviteLink(`${DEFAULT_SITE_URL}/update-password`, "../x?y")).pathname).toBe("/api/auth/reset-password/..%2Fx%3Fy");
   });
   it("the module no longer reads request headers", () => {
     expect(read("lib/members/account-admin.ts")).not.toMatch(/next\/headers|x-forwarded|\.get\("host"\)/);

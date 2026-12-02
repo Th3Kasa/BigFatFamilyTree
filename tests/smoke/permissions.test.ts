@@ -247,8 +247,11 @@ describe("the service-role key stays on the server", () => {
   it("the account-admin module is the owner-only door and says so", () => {
     const src = readFileSync(path.join(root, "lib/members/account-admin.ts"), "utf8");
     expect(src).toMatch(/import "server-only"/);
-    expect(src).toContain("inviteUserByEmail");
-    expect(src).toContain("deleteUser");
+    // Invites and deletions go through Better Auth's tables as app_service, here only.
+    expect(src).toContain("export async function inviteAccount(");
+    expect(src).toContain("internalAdapter.deleteUser(input.profileId)");
+    expect(src).toMatch(/Callers\s+\/\/ must already have verified the super admin/);
+    expect(src).not.toMatch(/createServiceClient|SUPABASE_SERVICE_ROLE_KEY/);
   });
 
   it("owner-only actions re-check is_super_admin on the server", () => {

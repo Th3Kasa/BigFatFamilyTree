@@ -2,6 +2,7 @@ import "server-only";
 import type { createClient } from "@/lib/supabase/server";
 import { buildPersonSummary, PERSON_SUMMARY_COLUMNS, type PersonRow } from "./summary";
 import { isPlaceholderEmail } from "@/lib/auth/pin-setup";
+import { memberAuthStatus } from "./account-admin";
 import { countWaiting, isApproved, needsAccessDecision } from "./approval";
 import type {
   MemberAccount,
@@ -57,7 +58,7 @@ function toAccount(p: ProfileRow, auth: AuthStatus | undefined): MemberAccount {
 }
 
 /** Everything the /admin/members page renders. Caller must already be an admin. */
-export async function loadMembersAdminData(supabase: Client): Promise<MembersAdminData> {
+export async function loadMembersAdminData(supabase: Client, viewerId: string): Promise<MembersAdminData> {
   const [profilesRes, requestsRes, peopleRes, authRes, suggestionsRes] = await Promise.all([
     supabase
       .from("profiles")
@@ -73,9 +74,12 @@ export async function loadMembersAdminData(supabase: Client): Promise<MembersAdm
       .select(PERSON_SUMMARY_COLUMNS)
       .is("deleted_at", null)
       .order("given_en", { ascending: true }),
-    // Admin-only SECURITY DEFINER RPC (20260521000018). If it is missing or
-    // fails, the page still works and simply shows no confirmation badges.
-    supabase.rpc("admin_member_auth_status"),
+    // Admin-only SECURITY DEFINER function, read as the viewer. If it fails,
+    // the page still works and simply shows no confirmation badges.
+    memberAuthStatus(viewerId).then(
+      (data) => ({ data, error: null }),
+      (e: unknown) => ({ data: null, error: { message: e instanceof Error ? e.message : String(e) } }),
+    ),
     supabase
       .from("relative_suggestions")
       .select("id, suggested_by, name, relation, note, created_at")

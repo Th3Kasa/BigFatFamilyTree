@@ -209,6 +209,13 @@ function createAuth() {
             message: "This account signs in with a PIN.",
           });
         }
+        // A valid emailed token proves the address: an invitation counts as
+        // accepted (admins see "confirmed"). Best effort.
+        try {
+          await ctx.context.internalAdapter.updateUser(found.value, { emailVerified: true });
+        } catch (err) {
+          console.error("[auth] could not mark the email confirmed:", err instanceof Error ? err.message : err);
+        }
       }),
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== "/sign-in/email") return;
