@@ -24,6 +24,15 @@ function isSafePath(v: string): boolean {
   return PATH_RE.test(v) && !v.includes("..") && !v.includes("//");
 }
 
+/**
+ * Is `v` an object name we accept inside a storage bucket? Letters, digits and
+ * "/_.-", starting with a letter or digit, no "..", no empty folder. Used for
+ * every bucket, so an R2 key can never escape its bucket prefix.
+ */
+export function isSafeStoragePath(v: string): boolean {
+  return isSafePath(v) && !v.endsWith("/");
+}
+
 /** The path inside the photos bucket this value refers to, or null (empty, external or invalid). */
 export function photoStoragePath(value: string | null | undefined): string | null {
   const v = (value ?? "").trim();
