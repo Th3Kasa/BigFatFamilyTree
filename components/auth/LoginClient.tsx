@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Image from "next/image";
-import { Eye, EyeOff, Mail } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { Eye, EyeOff, Mail, X } from "lucide-react";
+import { authClient, upgradeNoticeCookie, type AuthClientError } from "@/lib/auth/client";
 import { magicLinkSchema } from "@/lib/validation/auth";
 import { safeNextPath } from "@/lib/auth/safe-next";
 import { SignupForm, useDocumentLang } from "@/components/auth/SignupForm";
@@ -12,7 +12,7 @@ import { DeviceSignInForm, type RememberedMember } from "@/components/auth/Devic
 import { forgetThisDeviceAction } from "@/lib/actions/pin";
 import { LanguageToggle } from "@/components/shell/LanguageToggle";
 import { cardClass, fieldClass, pill, Spinner } from "@/components/members/primitives";
-import { ensureBootstrapUser, signInBootstrapAdmin } from "@/app/(auth)/login/actions";
+import { ensureBootstrapUser } from "@/app/(auth)/login/actions";
 import { cn } from "@/lib/utils";
 
 type Lang = "ar" | "en";
@@ -47,29 +47,43 @@ function useCountdown(seconds: number, runKey: string | null) {
 
 /* ─── friendly errors ────────────────────────────────────────── */
 
-// Supabase's mailer allows only a few emails per hour for the whole project;
-// turn its raw error into something a family member understands.
-function friendlyAuthError(error: { message: string; status?: number }, lang: Lang = "en"): string {
+// Turn a Better Auth error (or the middleware's rate-limit answer) into
+// something a family member understands. Raw server text is never shown.
+export function friendlyAuthError(error: AuthClientError, lang: Lang = "en"): string {
   const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
-  if (error.status === 429 || /rate limit/i.test(error.message)) {
+  if (error.status === 429 || /rate limit|too many/i.test(error.message ?? "")) {
     return t(
-      "Too many emails were sent just now. Please wait a few minutes and try again.",
-      "تم إرسال عدد كبير من الرسائل الآن. انتظر بضع دقائق ثم حاول مرة أخرى.",
+      "Too many tries just now. Please wait a few minutes and try again.",
+      "محاولات كثيرة الآن. انتظر بضع دقائق ثم حاول مرة أخرى.",
     );
   }
-  if (/invalid login credentials/i.test(error.message)) {
+  if (error.status === 503) {
+    return t("Sign-in is busy. Please try again shortly.", "تسجيل الدخول مشغول الآن. حاول مرة أخرى بعد قليل.");
+  }
+  if (error.code === "INVALID_EMAIL_OR_PASSWORD" || error.status === 401) {
     return t(
       "That email and password don't match. Check them, or use a magic link instead.",
       "البريد وكلمة المرور غير متطابقين. تحقق منهما أو استخدم رابطًا سحريًا.",
     );
   }
-  if (/email not confirmed/i.test(error.message)) {
+  if (error.code === "EMAIL_NOT_VERIFIED") {
     return t(
       "Please confirm your email first. We sent you a link when you signed up.",
       "يرجى تأكيد بريدك أولًا. أرسلنا لك رابطًا عند التسجيل.",
     );
   }
-  return error.message;
+  return t("Something went wrong. Please try again.", "حدث خطأ ما. حاول مرة أخرى.");
+}
+
+/** ?error= on /login, set when an emailed sign-in link could not be used. */
+function linkErrorFromUrl(lang: Lang): string | null {
+  const code = new URLSearchParams(window.location.search).get("error");
+  if (!code) return null;
+  const t = (en: string, ar: string) => (lang === "ar" ? ar : en);
+  return t(
+    "That sign-in link has expired or was already used. Ask for a new one below.",
+    "انتهت صلاحية رابط الدخول أو استُخدم من قبل. اطلب رابطًا جديدًا أدناه.",
+  );
 }
 
 // Where to land after signing in: the ?next= the middleware adds when it
@@ -129,10 +143,19 @@ type LoginClientProps = {
   member: RememberedMember | null;
   /** A device cookie is present but no longer valid; clear it quietly. */
   staleDevice: boolean;
+  /** "We've upgraded the site" until the visitor dismisses it (cookie bfft_upgraded, read on the server). */
+  showUpgradeNotice?: boolean;
 };
 
-export function LoginClient({ member: initialMember, staleDevice }: LoginClientProps) {
+export function LoginClient({ member: initialMember, staleDevice, showUpgradeNotice = false }: LoginClientProps) {
   const [member, setMember] = useState<RememberedMember | null>(initialMember);
+  const [upgradeNotice, setUpgradeNotice] = useState(showUpgradeNotice);
+  const upgradeHeadingId = useId();
+
+  function dismissUpgradeNotice() {
+    document.cookie = upgradeNoticeCookie(window.location.protocol === "https:");
+    setUpgradeNotice(false);
+  }
 
   // Unknown, revoked or expired token: drop the cookie silently and show the full form.
   useEffect(() => {
@@ -155,9 +178,15 @@ export function LoginClient({ member: initialMember, staleDevice }: LoginClientP
   const [resendNote, setResendNote] = useState<string | null>(null);
   const tabRefs = useRef<Record<"signin" | "signup", HTMLButtonElement | null>>({ signin: null, signup: null });
 
-  // "Join the family" on the landing page opens the sign-up tab: /login?mode=signup
+  // "Join the family" on the landing page opens the sign-up tab: /login?mode=signup.
+  // A magic link that failed lands on /login?error=...: say so on the email-link form.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("mode") === "signup") setScreen("signup");
+    const linkError = linkErrorFromUrl(document.documentElement.lang === "ar" ? "ar" : "en");
+    if (linkError) {
+      setScreen("magic");
+      setErrorMsg(linkError);
+    }
   }, []);
 
   const sent = screen === "sent-magic" || screen === "sent-reset";
@@ -202,62 +231,42 @@ export function LoginClient({ member: initialMember, staleDevice }: LoginClientP
       return;
     }
     setLoading(true);
-    const supabase = createClient();
-
-    // Path 1: bootstrap-admin login (works even if Supabase's email/password
-    // provider is disabled: we verify the password server-side and exchange
-    // a service-role-minted magic-link token for a session).
-    const adminAttempt = await signInBootstrapAdmin(parsed.data.email, password);
-    if (adminAttempt.ok) {
-      const { error: verifyErr } = await supabase.auth.verifyOtp({
-        token_hash: adminAttempt.tokenHash,
-        type: "magiclink",
-      });
-      setLoading(false);
-      if (verifyErr) {
-        setErrorMsg(friendlyAuthError(verifyErr, lang));
+    try {
+      // First run only: creates the configured first admin while there are no
+      // admins (a generic no-op for everyone else). Then the normal sign-in.
+      await ensureBootstrapUser(parsed.data.email).catch(() => null);
+      const { error } = await authClient.signIn.email({ email: parsed.data.email, password, rememberMe: true });
+      if (error) {
+        setErrorMsg(friendlyAuthError(error, lang));
         return;
       }
       window.location.href = nextFromUrl();
-      return;
+    } catch {
+      setErrorMsg(friendlyAuthError({}, lang));
+    } finally {
+      setLoading(false);
     }
-
-    // Path 2: regular Supabase password sign-in (works when the provider is
-    // enabled in the project settings).
-    const bootstrapResult = await ensureBootstrapUser(parsed.data.email);
-    const { error } = await supabase.auth.signInWithPassword({
-      email: parsed.data.email,
-      password,
-    });
-    setLoading(false);
-    if (error) {
-      if (process.env.NODE_ENV === "development") {
-        console.debug("[login] bootstrap:", bootstrapResult, "admin attempt:", adminAttempt);
-      }
-      setErrorMsg(friendlyAuthError(error, lang));
-      return;
-    }
-    window.location.href = nextFromUrl();
   }
 
   /* ── magic link ── */
   async function sendMagicLink(): Promise<string | null> {
     const parsed = magicLinkSchema.safeParse({ email });
     if (!parsed.success) return t("Enter a valid email address.", "أدخل بريدًا إلكترونيًا صحيحًا.");
-    await ensureBootstrapUser(parsed.data.email);
-    const supabase = createClient();
-    // A resend after a magic-link sign-up keeps going to /welcome; a normal
-    // sign-in returns to wherever the visitor was headed.
-    const next = afterAuth ?? nextFromUrl();
-    const { error } = await supabase.auth.signInWithOtp({
-      email: parsed.data.email,
-      options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback${
-          next !== "/" ? `?next=${encodeURIComponent(next)}` : ""
-        }`,
-      },
-    });
-    return error ? friendlyAuthError(error, lang) : null;
+    try {
+      await ensureBootstrapUser(parsed.data.email).catch(() => null);
+      // A resend after a magic-link sign-up keeps going to /welcome; a normal
+      // sign-in returns to wherever the visitor was headed. Both are same-site
+      // paths (safeNextPath), and Better Auth accepts only trusted origins.
+      const next = afterAuth ?? nextFromUrl();
+      const { error } = await authClient.signIn.magicLink({
+        email: parsed.data.email,
+        callbackURL: next,
+        errorCallbackURL: "/login",
+      });
+      return error ? friendlyAuthError(error, lang) : null;
+    } catch {
+      return friendlyAuthError({}, lang);
+    }
   }
 
   async function handleMagicLink(e: React.FormEvent) {
@@ -277,11 +286,15 @@ export function LoginClient({ member: initialMember, staleDevice }: LoginClientP
   async function sendReset(): Promise<string | null> {
     const parsed = magicLinkSchema.safeParse({ email });
     if (!parsed.success) return t("Enter a valid email address.", "أدخل بريدًا إلكترونيًا صحيحًا.");
-    const supabase = createClient();
-    const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
-      redirectTo: `${window.location.origin}/auth/callback?next=/update-password`,
-    });
-    return error ? friendlyAuthError(error, lang) : null;
+    try {
+      // The link opens /api/auth/reset-password/<token>, which checks it and
+      // lands on /update-password?token=... (same answer whether or not the
+      // email has an account).
+      const { error } = await authClient.requestPasswordReset({ email: parsed.data.email, redirectTo: "/update-password" });
+      return error ? friendlyAuthError(error, lang) : null;
+    } catch {
+      return friendlyAuthError({}, lang);
+    }
   }
 
   async function handleForgotPassword(e: React.FormEvent) {
@@ -370,6 +383,28 @@ export function LoginClient({ member: initialMember, staleDevice }: LoginClientP
             className="h-auto w-[180px]"
           />
         </div>
+
+        {upgradeNotice ? (
+          <section
+            aria-labelledby={upgradeHeadingId}
+            className="mt-6 flex items-start gap-3 rounded-2xl border border-[var(--border)] bg-[var(--primary-soft)] px-4 py-3"
+          >
+            <p id={upgradeHeadingId} className="flex-1 text-sm font-medium leading-relaxed text-[var(--foreground)]">
+              {t(
+                "We've upgraded the site. Please sign in again with your usual PIN or password.",
+                "حدّثنا الموقع. يرجى تسجيل الدخول مجددًا برمزك السري أو كلمة مرورك المعتادة.",
+              )}
+            </p>
+            <button
+              type="button"
+              onClick={dismissUpgradeNotice}
+              aria-label={t("Dismiss this notice", "إخفاء هذا التنبيه")}
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-[var(--foreground)] hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
+            >
+              <X aria-hidden="true" className="size-5" />
+            </button>
+          </section>
+        ) : null}
 
         {/* ── tabs: Sign in | Join the family ── */}
         {activeTab ? (

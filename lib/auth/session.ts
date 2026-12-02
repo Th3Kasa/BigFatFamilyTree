@@ -9,7 +9,7 @@ import { getAuth } from "@/lib/auth/server";
 import { toAccountUser, type AccountUser } from "@/lib/auth/account-user";
 import { safeNextPath } from "@/lib/auth/safe-next";
 
-// Who is signed in, for server code. Replaces supabase.auth.getUser().
+// Who is signed in, for server code (Better Auth sessions; replaced the old Supabase getUser call).
 //
 // Always checked against the database (the 5-minute cookie cache is only for
 // the middleware's routing), and memoised per request with React's cache(), so
