@@ -1,4 +1,9 @@
-import { createClient } from "@/lib/supabase/server";
+import { count as countRows, desc, inArray } from "drizzle-orm";
+import { getSessionUser } from "@/lib/auth/session";
+import { auditLog, people as peopleTable, profiles as profilesTable } from "@/lib/db/schema";
+import { isUuid } from "@/lib/db/ids";
+import type { Tx } from "@/lib/db/client";
+import { memberRead } from "@/lib/data/read";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { AuditTable, type AuditEntry } from "@/components/admin/AuditTable";
 import { describeAudit, redact, referencedIds, type AuditInput } from "@/lib/audit/describe";
@@ -22,14 +27,22 @@ export default async function AuditLogPage({ searchParams }: Props) {
   const { page: pageStr } = await searchParams;
   const page = Math.max(1, parseInt(pageStr ?? "1", 10) || 1);
   const from = (page - 1) * PAGE_SIZE;
-  const to = from + PAGE_SIZE - 1;
 
-  const supabase = await createClient();
-  const { data: rows, count } = await supabase
-    .from("audit_log")
-    .select("*", { count: "exact" })
-    .order("created_at", { ascending: false })
-    .range(from, to);
+  // Read as the signed-in admin: RLS decides what is visible. The admin
+  // layout already turned everyone else away.
+  const uid = (await getSessionUser())?.id;
+  // One transaction, so the page and its total come from the same snapshot.
+  // On an error both are empty (the page then shows no entries).
+  const { rows, count } = await memberRead<{ rows: (typeof auditLog.$inferSelect)[] | null; count: number | null }>(
+    uid,
+    "admin/audit",
+    async (tx) => {
+      const rows = await tx.select().from(auditLog).orderBy(desc(auditLog.created_at)).limit(PAGE_SIZE).offset(from);
+      const [total] = await tx.select({ n: countRows() }).from(auditLog);
+      return { rows, count: total?.n ?? 0 };
+    },
+    { rows: null, count: null },
+  );
 
   // Look up every name the page needs in two queries.
   const inputs: (AuditInput & { id: string; created_at: string })[] = (rows ?? []).map((r) => ({
@@ -43,13 +56,42 @@ export default async function AuditLogPage({ searchParams }: Props) {
     after: r.after ?? null,
   }));
   const ids = referencedIds(inputs);
-  const [{ data: profiles }, { data: people }] = await Promise.all([
-    ids.members.length
-      ? supabase.from("profiles").select("id, first_name, last_name, display_name, full_name, email, person_id").in("id", ids.members)
-      : Promise.resolve({ data: [] }),
-    ids.people.length
-      ? supabase.from("people").select("id, given_en, given_ar, family_name_en, family_name_ar").in("id", ids.people)
-      : Promise.resolve({ data: [] }),
+  // Ids come from audit JSON; only uuids can match (and a non-uuid would fail the whole lookup).
+  const memberIds = ids.members.filter(isUuid);
+  const peopleIds = ids.people.filter(isUuid);
+  const peopleNames = (tx: Tx, idList: string[]) =>
+    tx
+      .select({
+        id: peopleTable.id,
+        given_en: peopleTable.given_en,
+        given_ar: peopleTable.given_ar,
+        family_name_en: peopleTable.family_name_en,
+        family_name_ar: peopleTable.family_name_ar,
+      })
+      .from(peopleTable)
+      .where(inArray(peopleTable.id, idList));
+  const [profiles, people] = await Promise.all([
+    memberIds.length
+      ? memberRead(
+          uid,
+          "admin/audit:profiles",
+          (tx) =>
+            tx
+              .select({
+                id: profilesTable.id,
+                first_name: profilesTable.first_name,
+                last_name: profilesTable.last_name,
+                display_name: profilesTable.display_name,
+                full_name: profilesTable.full_name,
+                email: profilesTable.email,
+                person_id: profilesTable.person_id,
+              })
+              .from(profilesTable)
+              .where(inArray(profilesTable.id, memberIds)),
+          null,
+        )
+      : [],
+    peopleIds.length ? memberRead(uid, "admin/audit:people", (tx) => peopleNames(tx, peopleIds), null) : [],
   ]);
   const personName = new Map(
     (people ?? []).map((p) => [p.id, [p.given_en ?? p.given_ar, p.family_name_en ?? p.family_name_ar].filter(Boolean).join(" ").trim()]),
@@ -57,7 +99,7 @@ export default async function AuditLogPage({ searchParams }: Props) {
   // Members linked to a tree card that isn't on this page still get a name.
   const linked = (profiles ?? []).map((p) => p.person_id).filter((id): id is string => !!id && !personName.has(id));
   if (linked.length) {
-    const { data: more } = await supabase.from("people").select("id, given_en, given_ar, family_name_en, family_name_ar").in("id", linked);
+    const more = await memberRead(uid, "admin/audit:linked", (tx) => peopleNames(tx, linked), null);
     for (const p of more ?? []) personName.set(p.id, [p.given_en ?? p.given_ar, p.family_name_en ?? p.family_name_ar].filter(Boolean).join(" ").trim());
   }
   const memberName = new Map(

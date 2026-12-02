@@ -35,11 +35,12 @@ export async function softRead<T>(label: string, read: () => Promise<T>, fallbac
 export function memberRead<T>(
   userId: string | null | undefined,
   label: string,
-  fn: (tx: Tx) => Promise<T>,
+  /** Gets the transaction and the (non-empty) member id. */
+  fn: (tx: Tx, userId: string) => Promise<T>,
   fallback: T,
 ): Promise<T> {
   if (!userId) return Promise.resolve(fallback);
-  return softRead(label, () => withUser(userId, fn), fallback);
+  return softRead(label, () => withUser(userId, (tx) => fn(tx, userId)), fallback);
 }
 
 /** The only row, or null: `.maybeSingle()` / `.single()` on a primary or unique key. */

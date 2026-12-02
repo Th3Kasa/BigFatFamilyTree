@@ -1,4 +1,7 @@
-import { createClient } from "@/lib/supabase/server";
+import { asc, count as countRows, desc, isNull } from "drizzle-orm";
+import { getSessionUser } from "@/lib/auth/session";
+import { auditLog, people, profiles as profilesTable } from "@/lib/db/schema";
+import { memberRead } from "@/lib/data/read";
 import { updateUserRole } from "@/lib/actions/admin";
 import {
   Card,
@@ -9,10 +12,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Users, ClipboardList, Link2, Shield } from "lucide-react";
 import Link from "next/link";
-import type { Database } from "@/lib/db/types";
 import { DriveCard } from "@/components/admin/DriveCard";
 
-type Profile = Database["public"]["Tables"]["profiles"]["Row"];
+/** What the members table shows of each profile. */
+type Profile = { id: string; display_name: string | null; role: string; created_at: string };
 
 const ROLE_COLORS: Record<string, string> = {
   admin: "bg-purple-100 text-purple-700 border-purple-200",
@@ -51,21 +54,51 @@ function RoleSelect({ profile }: { profile: Profile }) {
 }
 
 export default async function AdminDashboardPage({ searchParams }: { searchParams: Promise<{ drive?: string | string[] }> }) {
-  const supabase = await createClient();
   const { drive } = await searchParams;
+  // Read as the signed-in admin: RLS decides what is visible. The admin
+  // layout already turned everyone else away.
+  const uid = (await getSessionUser())?.id;
 
-  const [
-    { count: peopleCount },
-    { data: recentAudit },
-    { data: profiles },
-  ] = await Promise.all([
-    supabase.from("people").select("*", { count: "exact", head: true }).is("deleted_at", null),
-    supabase
-      .from("audit_log")
-      .select("id, created_at, operation, table_name, row_id, actor_id")
-      .order("created_at", { ascending: false })
-      .limit(5),
-    supabase.from("profiles").select("*").order("created_at", { ascending: true }),
+  const [peopleCount, recentAudit, profiles] = await Promise.all([
+    memberRead(
+      uid,
+      "admin:people-count",
+      async (tx) => (await tx.select({ n: countRows() }).from(people).where(isNull(people.deleted_at)))[0]?.n ?? 0,
+      null,
+    ),
+    memberRead(
+      uid,
+      "admin:recent-audit",
+      (tx) =>
+        tx
+          .select({
+            id: auditLog.id,
+            created_at: auditLog.created_at,
+            operation: auditLog.operation,
+            table_name: auditLog.table_name,
+            row_id: auditLog.row_id,
+            actor_id: auditLog.actor_id,
+          })
+          .from(auditLog)
+          .orderBy(desc(auditLog.created_at))
+          .limit(5),
+      null,
+    ),
+    memberRead<Profile[] | null>(
+      uid,
+      "admin:profiles",
+      (tx) =>
+        tx
+          .select({
+            id: profilesTable.id,
+            display_name: profilesTable.display_name,
+            role: profilesTable.role,
+            created_at: profilesTable.created_at,
+          })
+          .from(profilesTable)
+          .orderBy(asc(profilesTable.created_at)),
+      null,
+    ),
   ]);
 
   return (
