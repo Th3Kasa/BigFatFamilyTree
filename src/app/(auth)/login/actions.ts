@@ -1,6 +1,7 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { headers } from "next/headers";
 import { eq, sql } from "drizzle-orm";
 import { withService } from "@/lib/db/service";
 import { user } from "@/lib/db/schema";
@@ -8,6 +9,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { writeCredentialHash } from "@/lib/auth/credentials";
 import { isBootstrapAdmin, bootstrapPasswordFor } from "@/lib/auth/bootstrap";
 import { BOOTSTRAP_FAILED, countAdmins, promoteIfNoAdmins } from "@/lib/auth/bootstrap-admin";
+import { checkLimitStrict } from "@/lib/ratelimit";
 import { errorMessage } from "@/lib/db/errors";
 
 // Every failure, whatever the cause (unknown email, admins already exist,
@@ -15,6 +17,13 @@ import { errorMessage } from "@/lib/db/errors";
 export type EnsureBootstrapResult = { ok: true } | { ok: false; error: string };
 
 const FAILED = { ok: false, error: BOOTSTRAP_FAILED } as const;
+
+/** The caller's IP, hashed: the rate-limit identifier (no raw IP is stored in Redis). */
+async function clientIpKey(): Promise<string> {
+  const h = await headers();
+  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
+  return createHash("sha256").update(`ip:${ip}`).digest("hex");
+}
 
 // Creates the FIRST admin of a fresh install, and nothing else. When any admin
 // already exists this is a no-op that fails generically, so the bootstrap
@@ -24,6 +33,12 @@ const FAILED = { ok: false, error: BOOTSTRAP_FAILED } as const;
 export async function ensureBootstrapUser(
   rawEmail: string,
 ): Promise<EnsureBootstrapResult> {
+  // Per client IP and BEFORE the allowlist check, so every caller pays the
+  // same and the allowlist can't be probed at speed. Fails closed: over the
+  // limit or Upstash unreachable is the same generic failure.
+  const limit = await checkLimitStrict("bootstrap", await clientIpKey());
+  if (!limit.success) return FAILED;
+
   const email = (typeof rawEmail === "string" ? rawEmail : "").toLowerCase().trim();
   if (!isBootstrapAdmin(email)) return FAILED;
 

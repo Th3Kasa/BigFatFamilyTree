@@ -15,6 +15,7 @@ let _limiters: {
   uploadBudget: Ratelimit;
   uploadBudgetFamily: Ratelimit;
   generic: Ratelimit;
+  bootstrap: Ratelimit;
   pinIp: Ratelimit;
   pinFail: Ratelimit;
   pinFailDay: Ratelimit;
@@ -75,7 +76,10 @@ function getLimiters() {
       limiter: Ratelimit.slidingWindow(60, "1 m"),
       prefix: "rl:gen",
     }),
-    // PIN sign-in (src/lib/auth/pin-session.ts). pinFail / pinFailDay count tries
+    // First-admin bootstrap (app/(auth)/login/actions.ts ensureBootstrapUser),
+    // per client IP (sha256), taken before the allowlist is even checked.
+    bootstrap: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, "1 m"), prefix: "rl:bootstrap" }),
+    // PIN sign-in (lib/auth/pin-session.ts). pinFail / pinFailDay count tries
     // per account (consumed BEFORE the attempt, reset on success): 5 in 15
     // minutes locks it for the rest of the window; 10 in 24 hours locks it for
     // the rest of the day (an admin's Reset PIN clears both).
