@@ -103,7 +103,7 @@ This is the contract that makes the redesign feel intelligent.
 | **Language** | `lang` cookie | Forms render only the active language by default; the other is a collapsed "add translation" CTA |
 | **Last-viewed transcript** | `lastTranscriptId` cookie | When opening a person, "Link audio" defaults to this transcript |
 | **Viewport** | `profiles.canvas_viewport` (already exists) | Canvas restores zoom/pan per user |
-| **User identity** | Supabase session | Name + avatar pre-fill on any "uploaded_by" / "actor_id" field |
+| **User identity** | Signed-in session (Better Auth) | Name + avatar pre-fill on any "uploaded_by" / "actor_id" field |
 
 ### Form pre-fill rules (every form must obey)
 1. **Creating a person from a selected node** → father/mother/family_name auto-populated from selection. User can override.
@@ -187,7 +187,7 @@ The user **never types an ID, never re-selects a person they just clicked**, nev
 - **Toolbar dock** (bottom-center, Miro-style): select / add person / connect / pan / zoom / fit-to-view
 - **Minimap** (bottom-right, like Miro)
 - **Layout button** (top-right of canvas): "Auto-layout", "Save my arrangement", "Reset to auto"
-- **Presence chip** (top-right): shows who else is viewing (real-time via Supabase Realtime — even if there's just one user, sets up the metaphor)
+- **Presence chip** (top-right): shows who else is viewing (heartbeats kept in Upstash Redis, lib/presence — even if there's just one user, sets up the metaphor)
 - **Inspector** (right sheet, optional, opens on node click): person summary, quick actions, recent events; expand → full profile drawer
 
 **Node design (Miro card style):**

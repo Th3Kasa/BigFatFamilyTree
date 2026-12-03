@@ -41,8 +41,8 @@ not only by the buttons. Deleted posts are hidden (soft delete); their photos mo
 
 ### 1. Apply the database change
 
-Supabase → SQL editor → paste and run `supabase/migrations/20260602000032_profile_timeline.sql`, then `20260603000033_timeline_author_lockdown.sql`.
-(The site works before this: the timeline shows life events only, with no composer.)
+Nothing to run on the current database: `supabase/migrations/20260602000032_profile_timeline.sql` and `20260603000033_timeline_author_lockdown.sql` were applied before the move to Neon and came across with the schema (ops/migrate).
+(Without them the site still works: the timeline shows life events only, with no composer.)
 
 ### 2. Create the Google sign-in for the site (about 10 minutes)
 

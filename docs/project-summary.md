@@ -34,7 +34,7 @@
 - Uses **IBM Plex Sans Arabic** + **Inter** fonts
 
 ### 5. Authentication & Authorization
-- Supabase Auth integration
+- Better Auth (email + password, magic link, PIN sign-in) on our own Postgres tables
 - User profiles with role-based access (role field in profiles table)
 - Admin panel for privileged operations
 - Separate auth flow: `/login` and `/(auth)` routes
@@ -74,7 +74,9 @@
 | **Command Palette** | cmdk | Accessible command/search interface |
 | **Drawers/Sheets** | Radix Dialog | Responsive sheet/modal surfaces |
 | **Notifications** | sonner | Non-blocking toast notifications |
-| **Database** | Supabase (PostgreSQL) | Auth, storage, Row-Level Security (RLS) policies |
+| **Database** | Neon Postgres + Drizzle ORM | Server-only data access; Row-Level Security (RLS) applied as the signed-in member |
+| **Auth** | Better Auth | Sessions, email links, PIN accounts |
+| **File storage** | Cloudflare R2 | Photos and audio via short-lived signed URLs |
 | **3D Graphics** | Three.js + @react-three/fiber | Optional 3D visualization layer |
 | **Language Support** | IBM Plex Sans Arabic + Inter | Native bilingual typography |
 | **Rate Limiting** | Upstash Redis + Ratelimit | Login rate limiting |
@@ -107,10 +109,10 @@ src/components/
 src/lib/
 ├── graph/            → Transform people/relationships → nodes/edges
 ├── actions/          → Server Actions for mutations
-├── db/               → Database queries
+├── db/               → Drizzle schema + withUser / withAnon / withService (RLS as the member)
 ├── auth/             → Auth helpers
 ├── people/           → Person logic
-├── supabase/         → Client/server Supabase setup
+├── storage/          → R2 uploads and signed URLs
 ├── lang/             → Language utilities (ar/en)
 ├── validation/       → Zod schemas
 ├── ratelimit/        → Rate limiting logic
