@@ -33,9 +33,9 @@ async function clientIpKey(): Promise<string> {
 export async function ensureBootstrapUser(
   rawEmail: string,
 ): Promise<EnsureBootstrapResult> {
-  // Per client IP and BEFORE the allowlist check, so every caller pays the
-  // same and the allowlist can't be probed at speed. Fails closed: over the
-  // limit or Upstash unreachable is the same generic failure.
+  // Per client IP and BEFORE isBootstrapAdmin, so every caller pays the same
+  // and the configured addresses can't be probed at speed. Fails closed: over
+  // the limit or Upstash unreachable is the same generic failure.
   const limit = await checkLimitStrict("bootstrap", await clientIpKey());
   if (!limit.success) return FAILED;
 
