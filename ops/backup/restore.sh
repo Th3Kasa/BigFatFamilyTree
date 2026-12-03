@@ -13,6 +13,13 @@ RESET="${2:-}"
 TARGET="${RESTORE_TARGET_URL:?RESTORE_TARGET_URL not set (owner URL of the Neon branch to restore into)}"
 export MIGRATE_TARGET_URL="$TARGET"
 node ops/migrate/check-urls.mjs MIGRATE_TARGET_URL
+# Never restore (or --reset) onto the production endpoint. The endpoint id is
+# not a secret; it is the compute that serves the Neon `main` branch.
+PROD_ENDPOINT_ID="ep-late-mouse-bky8qgz9"
+if [[ "$TARGET" == *"$PROD_ENDPOINT_ID"* ]]; then
+  echo "::error::refusing to restore onto the production endpoint. Restore into a separate Neon branch (see docs/runbooks/restore.md)."
+  exit 1
+fi
 PSQL=(psql -X -q -v ON_ERROR_STOP=1)
 
 echo "::group::Target"
@@ -50,6 +57,9 @@ echo "::group::Ownership, grants and verification"
 # Only the privilege/ownership half of post/: the Better Auth tables, users and
 # credentials are already in the dump, so post/01-04 (which import from the old
 # Supabase tables) must NOT run.
+# pre/03 made a stub auth.users for the dump's old foreign keys; post/03 drops it
+# during a migration, and this path skips post/03, so drop it here.
+"${PSQL[@]}" "$TARGET" -c "drop table if exists auth.users"
 "${PSQL[@]}" "$TARGET" -1 -f db/bootstrap/post/05_grants_and_ownership.sql
 "${PSQL[@]}" "$TARGET" -1 -f db/bootstrap/post/06_verify.sql
 echo "::endgroup::"
