@@ -6,6 +6,7 @@ import { PHOTO_BUCKET, photoStoragePath } from "@/lib/storage/photo-path";
 import { getObject } from "@/lib/storage/r2";
 import { PHOTO_SIZES, type PhotoSize } from "@/lib/storage/sign";
 import { resizeForDisplay } from "@/lib/media/resize";
+import { isPhotoType } from "@/lib/media/limits";
 import { errorMessage } from "@/lib/db/errors";
 
 const notFound = () => new NextResponse("Not found", { status: 404, headers: { "cache-control": "no-store" } });
@@ -45,10 +46,16 @@ export async function GET(request: NextRequest) {
   if (!file) return notFound();
 
   const out = await resizeForDisplay(new Uint8Array(file.bytes), file.contentType || "image/jpeg", w);
+  // When sharp is missing or fails, `out` is the stored object as is, with the
+  // content type it was stored under. Only the four photo types are served
+  // inline; anything else downloads as opaque bytes instead of rendering here.
+  const type = out.type.split(";")[0].trim().toLowerCase();
+  const inline = isPhotoType(type);
   return new NextResponse(out.body, {
     status: 200,
     headers: {
-      "content-type": out.type,
+      "content-type": inline ? type : "application/octet-stream",
+      ...(inline ? {} : { "content-disposition": "attachment" }),
       "content-length": String(out.body.byteLength),
       "cache-control": cache,
       etag,

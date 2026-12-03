@@ -56,6 +56,34 @@ describe("GET /api/photo", () => {
     spy.mockRestore();
   });
 
+  it("serves the stored type only for the four photo types (sharp missing or failed)", async () => {
+    for (const [stored, served] of [
+      ["image/png", "image/png"],
+      ["image/jpeg", "image/jpeg"],
+      ["image/webp", "image/webp"],
+      ["image/gif", "image/gif"],
+      ["IMAGE/PNG; charset=binary", "image/png"],
+    ] as const) {
+      m.getObject.mockResolvedValueOnce({ bytes: new Uint8Array([1, 2, 3]), contentType: stored });
+      const res = await GET(req("p=x.png&w=384"));
+      expect(res.status, stored).toBe(200);
+      expect(res.headers.get("content-type"), stored).toBe(served);
+      expect(res.headers.get("content-disposition"), stored).toBeNull();
+    }
+  });
+
+  it("anything else is opaque bytes, as an attachment, still nosniff + sandboxed", async () => {
+    for (const stored of ["text/html", "image/svg+xml", "application/xhtml+xml", "application/javascript", "image/heic"]) {
+      m.getObject.mockResolvedValueOnce({ bytes: new Uint8Array([60, 104, 116]), contentType: stored });
+      const res = await GET(req("p=x.png&w=384"));
+      expect(res.status, stored).toBe(200);
+      expect(res.headers.get("content-type"), stored).toBe("application/octet-stream");
+      expect(res.headers.get("content-disposition"), stored).toBe("attachment");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    }
+  });
+
   it("answers 304 from the browser's own copy", async () => {
     const res = await GET(req("p=x.jpg&w=384", { "if-none-match": '"x.jpg-384"' }));
     expect(res.status).toBe(304);
