@@ -95,24 +95,30 @@ export async function readLoginMethod(userId: string): Promise<string | null> {
 // ── the credential ───────────────────────────────────────────────────────────
 
 /**
+ * The work a "no account" answer costs: the same two verifications (current,
+ * then legacy derivation) that an existing account with a wrong PIN costs, so
+ * a cold path can't reveal that a name + birthday exists.
+ */
+async function noAccountCheck(userId: string, pin: string): Promise<"wrong"> {
+  const hash = await dummy();
+  await verifyStoredPassword({ hash, password: newPassword(userId, pin) });
+  await verifyStoredPassword({ hash, password: legacyPassword(userId, pin) });
+  return "wrong";
+}
+
+/**
  * Does this PIN match the account's stored password? "current" for the
  * APP_HMAC_SECRET derivation, "legacy" for the pre-migration one, "wrong"
- * otherwise. The DUMMY_ID (no account, or an admin) is always "wrong" after the
- * same hashing work. Throws only when the database can't be read.
+ * otherwise. The DUMMY_ID (no account, or an admin) is always "wrong", after
+ * the same credential read (which finds nothing) and the same two hash checks
+ * as a real account's wrong PIN. Throws only when the database can't be read.
  */
 export async function checkPin(userId: string, pin: string): Promise<"current" | "legacy" | "wrong"> {
-  if (userId === DUMMY_ID) {
-    await verifyStoredPassword({ hash: await dummy(), password: newPassword(userId, pin) });
-    return "wrong";
-  }
   const [row] = await withService(null, (tx) =>
     tx.select({ password: account.password }).from(account).where(credentialOf(userId)).limit(1),
   );
-  const hash = row?.password;
-  if (!hash) {
-    await verifyStoredPassword({ hash: await dummy(), password: newPassword(userId, pin) });
-    return "wrong";
-  }
+  const hash = userId === DUMMY_ID ? null : row?.password;
+  if (!hash) return noAccountCheck(userId, pin);
   if (await verifyStoredPassword({ hash, password: newPassword(userId, pin) })) return "current";
   if (await verifyStoredPassword({ hash, password: legacyPassword(userId, pin) })) return "legacy";
   return "wrong";

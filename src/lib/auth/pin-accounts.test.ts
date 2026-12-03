@@ -30,6 +30,18 @@ const state = {
 const signIns: Array<{ email: string; password: string; asPin: boolean }> = [];
 let inPinSignIn = false;
 
+// Count hash verifications (the real function still runs).
+const verifies = vi.hoisted(() => ({ n: 0 }));
+vi.mock("@/lib/auth/password", async (orig) => {
+  const real = await orig<typeof import("@/lib/auth/password")>();
+  return {
+    ...real,
+    verifyStoredPassword: async (input: { hash: string; password: string }) => {
+      verifies.n++;
+      return real.verifyStoredPassword(input);
+    },
+  };
+});
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": "10.0.0.1" }) }));
 vi.mock("@/lib/env", () => ({ env: () => ({ APP_HMAC_SECRET: NEW, PIN_PEPPER_LEGACY: OLD }) }));
 vi.mock("drizzle-orm", async (orig) => ({
@@ -115,6 +127,25 @@ describe("checkPin: either derivation verifies", () => {
 
   it("no credential, or the dummy id, is 'wrong' (the same work is still done)", async () => {
     expect(await accounts.checkPin(U, PIN)).toBe("wrong");
+    expect(await accounts.checkPin(accounts.DUMMY_ID, PIN)).toBe("wrong");
+  });
+
+  it("no account costs the same work as a real account's wrong PIN: one credential read, two hash checks", async () => {
+    seedCredential(await hashPassword(newDerived()));
+    const cost = async (id: string) => {
+      state.transactions = 0;
+      verifies.n = 0;
+      expect(await accounts.checkPin(id, "9999")).toBe("wrong");
+      return { reads: state.transactions, hashChecks: verifies.n };
+    };
+    const existingWrong = await cost(U);
+    expect(existingWrong).toEqual({ reads: 1, hashChecks: 2 });
+    expect(await cost(accounts.DUMMY_ID)).toEqual(existingWrong);
+    expect(await cost("44444444-4444-4444-8444-444444444444")).toEqual(existingWrong); // no credential row
+  }, 30_000); // seven real scrypt runs: slow on a busy machine
+
+  it("the dummy id never matches, even if a credential row were stored under it", async () => {
+    db.account = [{ id: "a0", user_id: accounts.DUMMY_ID, account_id: accounts.DUMMY_ID, provider_id: "credential", password: await hashPassword(derivePinPassword(accounts.DUMMY_ID, PIN, NEW)) }];
     expect(await accounts.checkPin(accounts.DUMMY_ID, PIN)).toBe("wrong");
   });
 
