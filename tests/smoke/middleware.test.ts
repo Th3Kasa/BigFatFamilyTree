@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { isPublicPath } from "@/middleware";
 
 describe("middleware path classification", () => {
@@ -28,6 +30,18 @@ describe("middleware: credential endpoints and CSP", () => {
     expect(isCredentialEndpoint("/api/auth/get-session", "GET")).toBe(false);
     expect(isCredentialEndpoint("/api/auth/sign-out", "POST")).toBe(false);
     expect(isCredentialEndpoint("/login", "POST")).toBe(false);
+  });
+
+  it("email + password sign-in draws from its own, tighter per-IP budget (10 a minute)", async () => {
+    const { credentialLimiterFor } = await import("@/middleware");
+    expect(credentialLimiterFor("/api/auth/sign-in/email")).toBe("authSignIn");
+    expect(credentialLimiterFor("/api/auth/sign-in/email/")).toBe("authSignIn");
+    expect(credentialLimiterFor("/api/auth/sign-in/magic-link")).toBe("auth");
+    expect(credentialLimiterFor("/api/auth/request-password-reset")).toBe("auth");
+    const rl = readFileSync(path.join(process.cwd(), "lib/ratelimit/index.ts"), "utf8");
+    expect(rl).toMatch(/authSignIn: new Ratelimit\(\{ redis, limiter: Ratelimit\.slidingWindow\(10, "1 m"\)/);
+    expect(rl).toMatch(/signInAccount: new Ratelimit\(\{ redis, limiter: Ratelimit\.slidingWindow\(10, "15 m"\)/);
+    expect(rl).toMatch(/signInAccountDay: new Ratelimit\(\{ redis, limiter: Ratelimit\.slidingWindow\(30, "24 h"\)/);
   });
 
   it("CSP lets the browser reach R2 for uploads and nothing of Supabase", async () => {

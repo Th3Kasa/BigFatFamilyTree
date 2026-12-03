@@ -1,5 +1,6 @@
 import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
@@ -14,6 +15,7 @@ import { sendAuthEmail } from "@/lib/auth/emails";
 import { isPlaceholderEmail, updatePasswordRedirect } from "@/lib/auth/pin-setup";
 import { bootstrapAdminEmails, isBootstrapAdmin } from "@/lib/auth/bootstrap";
 import { promoteIfNoAdmins } from "@/lib/auth/bootstrap-admin";
+import { checkLimitStrict, resetLimit } from "@/lib/ratelimit";
 
 // Better Auth: the one place sessions are created and checked.
 //
@@ -29,7 +31,8 @@ import { promoteIfNoAdmins } from "@/lib/auth/bootstrap-admin";
 //  * Public sign-up is off: accounts are made only by the family-PIN join, an
 //    admin invitation or the first-admin bootstrap, all server-side.
 //  * Better Auth's own rate limiter is off: the Upstash limits in lib/ratelimit
-//    (middleware + PIN flows) stay the single source of truth.
+//    (middleware + PIN flows + the per-account sign-in limit below) stay the
+//    single source of truth.
 
 /** Cookie names start with this (bfft.session_token; __Secure- in production). */
 export const AUTH_COOKIE_PREFIX = "bfft";
@@ -103,6 +106,46 @@ export async function passwordSignInAllowed(userId: string): Promise<boolean> {
     console.error("[auth] could not read the account kind:", e instanceof Error ? e.message : e);
     return false;
   }
+}
+
+// ── per-account limit on email + password sign-in ─────────────────────────────
+
+/**
+ * The per-account counter key: sha256 of the trimmed, lower-cased address, so
+ * Redis never holds the address itself.
+ */
+export function passwordSignInKey(email: string): string {
+  return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+}
+
+/** Exactly what Better Auth answers for a wrong password (401, same code and message). */
+export function invalidCredentialsError(): APIError {
+  return new APIError("UNAUTHORIZED", { message: "Invalid email or password", code: "INVALID_EMAIL_OR_PASSWORD" });
+}
+
+/**
+ * Take one try from this address's budgets (10 per 15 minutes, 30 per day)
+ * BEFORE the password is checked. Over the limit the answer is the wrong-password
+ * error itself, and addresses with no account are counted the same way, so the
+ * limit never tells anyone whether an account exists. Fails closed: with
+ * Upstash unreachable the attempt is refused as "busy" (503).
+ */
+export async function limitPasswordSignIn(email: unknown): Promise<void> {
+  // Not a string: Better Auth's own body validation rejects the request.
+  if (typeof email !== "string") return;
+  const key = passwordSignInKey(email);
+  const [short, day] = await Promise.all([checkLimitStrict("signInAccount", key), checkLimitStrict("signInAccountDay", key)]);
+  if (short.unavailable || day.unavailable) {
+    throw new APIError("SERVICE_UNAVAILABLE", { message: "Sign-in is busy. Please try again shortly.", code: "SIGN_IN_BUSY" });
+  }
+  if (!short.success || !day.success) throw invalidCredentialsError();
+}
+
+/** A successful sign-in clears that address's failed tries. Best effort. */
+export async function clearPasswordSignInLimit(email: unknown): Promise<void> {
+  if (typeof email !== "string") return;
+  const key = passwordSignInKey(email);
+  await Promise.all([resetLimit("signInAccount", key), resetLimit("signInAccountDay", key)]);
 }
 
 /** The two credential calls the rehash needs (Better Auth's internal adapter has both). */
@@ -212,6 +255,13 @@ function createAuth() {
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === "/sign-in/email") {
+          // A PIN sign-in reaches here only after pin-session checked the PIN
+          // under its own per-account lockout; browsers can't mark a request so.
+          if (pinSignIn.getStore() === true) return;
+          await limitPasswordSignIn((ctx.body as { email?: unknown } | undefined)?.email);
+          return;
+        }
         if (ctx.path !== "/reset-password") return;
         // Defence in depth for the rule sendResetPassword already applies: a
         // reset or invitation token can never put an email password on a PIN account.
@@ -238,8 +288,10 @@ function createAuth() {
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== "/sign-in/email") return;
         const signedIn = ctx.context.newSession?.user.id;
-        const password = (ctx.body as { password?: unknown } | undefined)?.password;
+        const body = ctx.body as { email?: unknown; password?: unknown } | undefined;
+        const password = body?.password;
         if (!signedIn || typeof password !== "string") return;
+        if (pinSignIn.getStore() !== true) await clearPasswordSignInLimit(body?.email);
         // First sign-in since the move from Supabase: replace the bcrypt hash.
         // Best effort; the sign-in itself has already succeeded.
         try {

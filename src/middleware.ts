@@ -55,6 +55,11 @@ export function isCredentialEndpoint(pathname: string, method: string): boolean 
   return method === "POST" || pathname.startsWith("/api/auth/magic-link/verify") || pathname.startsWith("/api/auth/reset-password/");
 }
 
+/** Which per-IP budget a credential endpoint draws from. */
+export function credentialLimiterFor(pathname: string): "authSignIn" | "auth" {
+  return pathname.replace(/\/+$/, "") === "/api/auth/sign-in/email" ? "authSignIn" : "auth";
+}
+
 /** The Content-Security-Policy. Browser uploads go straight to R2 with presigned URLs. */
 export function contentSecurityPolicy(isDevelopment: boolean): string {
   return `default-src 'self'; img-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline'${isDevelopment ? " 'unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.r2.cloudflarestorage.com; font-src 'self' data:; worker-src blob:; frame-src https://www.youtube-nocookie.com https://www.facebook.com https://www.instagram.com; frame-ancestors 'none'`;
@@ -115,7 +120,9 @@ export async function middleware(request: NextRequest) {
     applySecurityHeaders(new NextResponse("Too many requests", { status: 429, headers: { "Retry-After": "60" } }));
 
   if (isCredentialEndpoint(pathname, request.method)) {
-    const limit = await checkLimitStrict("auth", clientIp(request));
+    // Email + password sign-in has its own, tighter per-IP budget (10 a
+    // minute); a per-account budget is applied inside Better Auth (lib/auth/server.ts).
+    const limit = await checkLimitStrict(credentialLimiterFor(pathname), clientIp(request));
     if (limit.unavailable) {
       return applySecurityHeaders(
         new NextResponse("Sign-in is busy. Please try again shortly.", { status: 503, headers: { "Retry-After": "30" } }),

@@ -6,6 +6,9 @@ import { MAX_FAMILY_UPLOAD_BYTES_PER_DAY, MAX_UPLOAD_BYTES_PER_DAY, UPLOAD_BUDGE
 
 let _limiters: {
   auth: Ratelimit;
+  authSignIn: Ratelimit;
+  signInAccount: Ratelimit;
+  signInAccountDay: Ratelimit;
   extraction: Ratelimit;
   upload: Ratelimit;
   photoUpload: Ratelimit;
@@ -30,6 +33,13 @@ function getLimiters() {
   });
   _limiters = {
     auth: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(30, "1 m"), prefix: "rl:auth" }),
+    // Email + password sign-in (POST /api/auth/sign-in/email): per IP in
+    // middleware.ts, and per account (sha256 of the address) in a Better Auth
+    // before-hook (lib/auth/server.ts), consumed BEFORE the password is checked
+    // and reset by a successful sign-in. Addresses with no account count too.
+    authSignIn: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, "1 m"), prefix: "rl:auth-signin" }),
+    signInAccount: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, "15 m"), prefix: "rl:signin-acct" }),
+    signInAccountDay: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(30, "24 h"), prefix: "rl:signin-acct-day" }),
     extraction: new Ratelimit({
       redis,
       limiter: Ratelimit.slidingWindow(10, "1 h"),
