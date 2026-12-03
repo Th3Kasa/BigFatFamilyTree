@@ -24,9 +24,13 @@ export type CurrentSession = {
 
 /** The verified session (user + session row), or null. Never throws. */
 export const getCurrentSession = cache(async (): Promise<CurrentSession | null> => {
+  // Read the request headers OUTSIDE the try: during a static render this throws
+  // Next's dynamic-usage signal, which must reach Next so the page is rendered
+  // per request. Swallowing it would let a page prerender as "signed out".
+  const requestHeaders = await headers();
   try {
     const result = await getAuth().api.getSession({
-      headers: await headers(),
+      headers: requestHeaders,
       query: { disableCookieCache: true },
     });
     if (!result) return null;

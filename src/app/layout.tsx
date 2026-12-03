@@ -35,7 +35,17 @@ const fontArabic = IBM_Plex_Sans_Arabic({
   display: "swap",
 });
 
+// Social-preview and icon URLs resolve against the real site, never localhost.
+function siteBase(): URL {
+  try {
+    return new URL(process.env.NEXT_PUBLIC_APP_URL || "https://bigfatfamilytree.com.au");
+  } catch {
+    return new URL("https://bigfatfamilytree.com.au");
+  }
+}
+
 export const metadata: Metadata = {
+  metadataBase: siteBase(),
   title: "Big Fat Family Tree",
   description:
     "Our family tree, stories and photos in one friendly place, for every generation.",
