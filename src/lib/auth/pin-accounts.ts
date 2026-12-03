@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { env } from "@/lib/env";
 import { withService, type Tx } from "@/lib/db/service";
-import { account, profiles, user } from "@/lib/db/schema";
+import { account, profiles, session, user } from "@/lib/db/schema";
 import { errorMessage, pgError } from "@/lib/db/errors";
 import { getAuth, runAsPinSignIn } from "@/lib/auth/server";
 import { hashPassword, verifyStoredPassword } from "@/lib/auth/password";
@@ -184,11 +184,28 @@ export async function setPinMustChange(userId: string, value: boolean, actorId: 
   await withService(actorId, (tx) => tx.update(profiles).set({ pin_must_change: value }).where(eq(profiles.id, userId)));
 }
 
-/** A new PIN chosen by its owner: password + flag in one transaction. */
-export async function replaceOwnPin(userId: string, pin: string): Promise<void> {
+/**
+ * Sign the account out everywhere, in the caller's transaction (the one that
+ * writes the new credential, so a failure leaves both the PIN and the sessions
+ * as they were). `keepSessionId` is the member's own current session, which
+ * survives a change they made themselves; null ends every session (an admin
+ * reset). Mirrors setMyPassword in app/(auth)/update-password/actions.ts.
+ */
+async function endSessions(tx: Tx, userId: string, keepSessionId: string | null): Promise<void> {
+  await tx
+    .delete(session)
+    .where(keepSessionId ? and(eq(session.userId, userId), ne(session.id, keepSessionId)) : eq(session.userId, userId));
+}
+
+/**
+ * A new PIN chosen by its owner: password + flag in one transaction, which also
+ * signs out every OTHER session of the account (`currentSessionId` stays).
+ */
+export async function replaceOwnPin(userId: string, pin: string, currentSessionId: string): Promise<void> {
   await withService(userId, async (tx) => {
     await writePinPassword(userId, pin, tx);
     await tx.update(profiles).set({ pin_must_change: false }).where(eq(profiles.id, userId));
+    await endSessions(tx, userId, currentSessionId);
   });
 }
 
@@ -212,11 +229,16 @@ export async function readPinResetTarget(profileId: string) {
   return row ?? null;
 }
 
-/** An admin's reset: the temporary PIN's password + "must change" in one transaction. */
+/**
+ * An admin's reset: the temporary PIN's password + "must change" in one
+ * transaction, which also ends EVERY session of that member (whoever knew the
+ * old PIN is signed out on every device).
+ */
 export async function resetPinByAdmin(actorId: string, targetId: string, pin: string): Promise<void> {
   await withService(actorId, async (tx) => {
     await writePinPassword(targetId, pin, tx);
     await tx.update(profiles).set({ pin_must_change: true }).where(eq(profiles.id, targetId));
+    await endSessions(tx, targetId, null);
   });
 }
 
@@ -325,14 +347,16 @@ export async function readSetupProfile(userId: string): Promise<SetupProfile | n
 
 /**
  * Switch an email account to PIN sign-in: the profile's identity, the
- * credential (PIN derivation) and the account name in ONE transaction. Nothing
- * changes unless the profile is still an email account. The unique index
- * decides a duplicate race.
+ * credential (PIN derivation) and the account name in ONE transaction, which
+ * also signs out every OTHER session of the account (`currentSessionId`
+ * stays). Nothing changes unless the profile is still an email account. The
+ * unique index decides a duplicate race.
  */
 export async function convertToPin(
   userId: string,
   identity: { firstName: string; lastName: string; nameKey: string; dateOfBirth: string },
   pin: string,
+  currentSessionId: string,
 ): Promise<"ok" | "duplicate" | "not_email"> {
   try {
     return await withService(userId, async (tx) => {
@@ -354,6 +378,7 @@ export async function convertToPin(
         .update(user)
         .set({ name: `${identity.firstName} ${identity.lastName}`, updatedAt: new Date() })
         .where(eq(user.id, userId));
+      await endSessions(tx, userId, currentSessionId);
       return "ok" as const;
     });
   } catch (e) {

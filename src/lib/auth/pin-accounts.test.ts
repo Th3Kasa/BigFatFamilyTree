@@ -14,8 +14,19 @@ const OLD = "old-supabase-service-role-key";
 const U = "11111111-1111-4111-8111-111111111111";
 const PIN = "4821";
 
+const OTHER = "33333333-3333-4333-8333-333333333333";
+const ADMIN = "22222222-2222-4222-8222-222222222222";
+
 const db: FakeDb = {};
-const state = { dbDown: false, signInFails: false, execute: (() => []) as (q: unknown) => Row[] };
+const state = {
+  dbDown: false,
+  signInFails: false,
+  execute: (() => []) as (q: unknown) => Row[],
+  /** withService calls (each one is one transaction). */
+  transactions: 0,
+  /** Make a delete on the session table fail (the transaction then throws). */
+  sessionDeleteFails: false,
+};
 const signIns: Array<{ email: string; password: string; asPin: boolean }> = [];
 let inPinSignIn = false;
 
@@ -30,7 +41,16 @@ vi.mock("@/lib/db/service", async () => {
   return {
     withService: async (_actor: string | null, fn: (tx: unknown) => Promise<unknown>) => {
       if (state.dbDown) throw new Error("connection refused");
-      return fn(fakeTx(db, () => ({}), (q) => state.execute(q)));
+      state.transactions++;
+      const tx = fakeTx(db, () => ({}), (q) => state.execute(q));
+      const { tableName } = await import("@/tests/stubs/fake-drizzle");
+      return fn({
+        ...tx,
+        delete: (table: Parameters<typeof tx.delete>[0]) => {
+          if (state.sessionDeleteFails && tableName(table) === "session") throw new Error("session delete failed");
+          return tx.delete(table);
+        },
+      });
     },
   };
 });
@@ -66,6 +86,14 @@ function seedCredential(password: string) {
 beforeEach(() => {
   for (const k of Object.keys(db)) delete db[k];
   db.profiles = [{ id: U, login_method: "pin", pin_must_change: false }];
+  db.session = [
+    { id: "s-current", user_id: U },
+    { id: "s-phone", user_id: U },
+    { id: "s-laptop", user_id: U },
+    { id: "s-someone-else", user_id: OTHER },
+  ];
+  state.transactions = 0;
+  state.sessionDeleteFails = false;
   state.dbDown = false;
   state.signInFails = false;
   state.execute = () => [];
@@ -140,17 +168,63 @@ describe("PIN writes always use the new derivation", () => {
   it("replaceOwnPin: new derivation, pin_must_change cleared", async () => {
     seedCredential(bcrypt.hashSync(oldDerived(), 4));
     db.profiles[0].pin_must_change = true;
-    await accounts.replaceOwnPin(U, "2468");
+    await accounts.replaceOwnPin(U, "2468", "s-current");
     expect(await verifyStoredPassword({ hash: String(credential()?.password), password: newDerived("2468") })).toBe(true);
     expect(db.profiles[0].pin_must_change).toBe(false);
   });
 
   it("resetPinByAdmin: new derivation, pin_must_change set; creates the credential if missing", async () => {
-    await accounts.resetPinByAdmin("22222222-2222-4222-8222-222222222222", U, "8642");
+    await accounts.resetPinByAdmin(ADMIN, U, "8642");
     expect(db.account).toHaveLength(1);
     expect(credential()).toMatchObject({ account_id: U, provider_id: "credential" });
     expect(await verifyStoredPassword({ hash: String(credential()?.password), password: newDerived("8642") })).toBe(true);
     expect(db.profiles[0].pin_must_change).toBe(true);
+  });
+});
+
+describe("a new PIN signs the account out (in the credential's own transaction)", () => {
+  const sessionIds = () => db.session.map((s) => s.id).sort();
+
+  it("replaceOwnPin: every OTHER session of the account ends; the caller's and other members' stay", async () => {
+    seedCredential(await hashPassword(newDerived()));
+    await accounts.replaceOwnPin(U, "2468", "s-current");
+    expect(sessionIds()).toEqual(["s-current", "s-someone-else"]);
+    expect(state.transactions).toBe(1);
+  });
+
+  it("resetPinByAdmin: EVERY session of the member ends (the admin's and others' stay)", async () => {
+    db.session.push({ id: "s-admin", user_id: ADMIN });
+    await accounts.resetPinByAdmin(ADMIN, U, "8642");
+    expect(sessionIds()).toEqual(["s-admin", "s-someone-else"]);
+    expect(state.transactions).toBe(1);
+  });
+
+  it("convertToPin: every OTHER session ends; the caller's stays", async () => {
+    db.profiles = [{ id: U, login_method: "email", pin_must_change: false }];
+    db.user = [{ id: U, name: "Old Name", email: "omar@example.com" }];
+    const identity = { firstName: "Omar", lastName: "Haddad", nameKey: "omar haddad", dateOfBirth: "1990-04-12" };
+    expect(await accounts.convertToPin(U, identity, "1357", "s-current")).toBe("ok");
+    expect(sessionIds()).toEqual(["s-current", "s-someone-else"]);
+    expect(await verifyStoredPassword({ hash: String(credential()?.password), password: newDerived("1357") })).toBe(true);
+    expect(state.transactions).toBe(1);
+  });
+
+  it("convertToPin on an account that is no longer an email account changes nothing, sessions included", async () => {
+    const identity = { firstName: "Omar", lastName: "Haddad", nameKey: "omar haddad", dateOfBirth: "1990-04-12" };
+    expect(await accounts.convertToPin(U, identity, "1357", "s-current")).toBe("not_email");
+    expect(sessionIds()).toEqual(["s-current", "s-laptop", "s-phone", "s-someone-else"]);
+    expect(credential()).toBeUndefined();
+  });
+
+  it("if the sessions can't be ended the write fails (the caller reports failure, never a half-done change)", async () => {
+    seedCredential(await hashPassword(newDerived()));
+    state.sessionDeleteFails = true;
+    await expect(accounts.replaceOwnPin(U, "2468", "s-current")).rejects.toThrow();
+    await expect(accounts.resetPinByAdmin(ADMIN, U, "8642")).rejects.toThrow();
+    db.profiles = [{ id: U, login_method: "email", pin_must_change: false }];
+    const identity = { firstName: "Omar", lastName: "Haddad", nameKey: "omar haddad", dateOfBirth: "1990-04-12" };
+    await expect(accounts.convertToPin(U, identity, "1357", "s-current")).rejects.toThrow();
+    expect(db.session).toHaveLength(4);
   });
 });
 

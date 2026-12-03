@@ -87,10 +87,11 @@ export async function setUpOwnPin(raw: PinSetupInput, lang: Lang): Promise<PinRe
   }
 
   // ── Recover: the account is already a PIN account; only the password changes
-  // (with pin_must_change cleared in the same transaction).
+  // (with pin_must_change cleared and every OTHER session signed out in the
+  // same transaction; this session stays).
   if (mode === "recover") {
     try {
-      await replaceOwnPin(user.id, input.pin);
+      await replaceOwnPin(user.id, input.pin, session.id);
     } catch (e) {
       console.error("[pin-setup] recover: password update failed:", e instanceof Error ? e.message : e);
       return fail("failed", lang);
@@ -106,12 +107,12 @@ export async function setUpOwnPin(raw: PinSetupInput, lang: Lang): Promise<PinRe
     return fail("failed", lang);
   }
 
-  // ── Convert: profile identity + credential + account name in one transaction,
-  // so a failure (or a duplicate race lost to the unique index) changes nothing.
-  // The real email is untouched.
+  // ── Convert: profile identity + credential + account name (and the end of
+  // every OTHER session) in one transaction, so a failure (or a duplicate race
+  // lost to the unique index) changes nothing. The real email is untouched.
   let converted: Awaited<ReturnType<typeof convertToPin>>;
   try {
-    converted = await convertToPin(user.id, { firstName, lastName, nameKey, dateOfBirth }, input.pin);
+    converted = await convertToPin(user.id, { firstName, lastName, nameKey, dateOfBirth }, input.pin, session.id);
   } catch (e) {
     console.error("[pin-setup] convert failed:", e instanceof Error ? e.message : e);
     return fail("failed", lang);

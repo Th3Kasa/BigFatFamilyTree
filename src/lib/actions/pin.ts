@@ -110,7 +110,8 @@ export async function resetMemberPin(input: { profileId: string }): Promise<Memb
 
   const pin = generateTempPin();
   try {
-    // The new PIN's password (new derivation) and pin_must_change in one transaction.
+    // The new PIN's password (new derivation), pin_must_change and the end of
+    // EVERY session of that member, in one transaction.
     await resetPinByAdmin(ctx.userId, target.id, pin);
   } catch (e) {
     console.error("[reset-pin] update failed:", e instanceof Error ? e.message : e);

@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { headers } from "next/headers";
 import { env } from "@/lib/env";
-import { getSessionUser } from "@/lib/auth/session";
+import { getCurrentSession } from "@/lib/auth/session";
 import {
   accountEmail,
   checkPin,
@@ -553,8 +553,9 @@ export async function changeOwnPin(raw: ChangePinInput, lang: Lang): Promise<Pin
   if (!parsed.success) return fail(firstIssueCode(parsed.error), lang);
   const { oldPin, newPin } = parsed.data;
 
-  const user = await getSessionUser();
-  if (!user?.email) return fail("not_signed_in", lang);
+  const current = await getCurrentSession();
+  if (!current?.user.email) return fail("not_signed_in", lang);
+  const { user, session } = current;
 
   let loginMethod: string | null;
   try {
@@ -583,8 +584,10 @@ export async function changeOwnPin(raw: ChangePinInput, lang: Lang): Promise<Pin
   }
 
   try {
-    // The new PIN is always stored with the new derivation; the flag clears with it.
-    await replaceOwnPin(user.id, newPin);
+    // The new PIN is always stored with the new derivation; the flag clears with
+    // it, and every OTHER session of the account is signed out in the same
+    // transaction (this one stays).
+    await replaceOwnPin(user.id, newPin, session.id);
   } catch (e) {
     console.error("[pin-change] update failed:", e instanceof Error ? e.message : e);
     return fail("failed", lang);
