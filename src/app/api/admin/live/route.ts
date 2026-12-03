@@ -2,6 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { getAdminContext } from "@/lib/members/auth";
 import { loadLiveSnapshot } from "@/lib/presence/live";
+import { errorMessage } from "@/lib/db/errors";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export async function GET() {
     const snapshot = await loadLiveSnapshot(ctx);
     return NextResponse.json(snapshot, { headers: NO_STORE });
   } catch (err) {
-    console.error("[admin/live] unavailable:", err instanceof Error ? err.message : err);
+    console.error("[admin/live] unavailable:", errorMessage(err));
     return NextResponse.json({ error: "unavailable" }, { status: 503, headers: NO_STORE });
   }
 }

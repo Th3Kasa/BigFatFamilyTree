@@ -15,6 +15,7 @@ import {
   SETUP_FRESH_SESSION_MS,
   type PinSetupInput,
 } from "@/lib/auth/pin-setup";
+import { errorMessage } from "@/lib/db/errors";
 
 // Switch an email account to PIN sign-in, or set a new PIN without the old one.
 // Server-only. The account being changed is ALWAYS the signed-in user's own id,
@@ -47,7 +48,7 @@ export async function setUpOwnPin(raw: PinSetupInput, lang: Lang): Promise<PinRe
   try {
     profile = await readSetupProfile(user.id);
   } catch (e) {
-    console.error("[pin-setup] could not read the profile:", e instanceof Error ? e.message : e);
+    console.error("[pin-setup] could not read the profile:", errorMessage(e));
     return fail("failed", lang);
   }
   if (!profile) return fail("not_allowed", lang);
@@ -93,7 +94,7 @@ export async function setUpOwnPin(raw: PinSetupInput, lang: Lang): Promise<PinRe
     try {
       await replaceOwnPin(user.id, input.pin, session.id);
     } catch (e) {
-      console.error("[pin-setup] recover: password update failed:", e instanceof Error ? e.message : e);
+      console.error("[pin-setup] recover: password update failed:", errorMessage(e));
       return fail("failed", lang);
     }
     await finish(user.id, nameKey, dateOfBirth, "pin_set_via_email_link");
@@ -103,7 +104,7 @@ export async function setUpOwnPin(raw: PinSetupInput, lang: Lang): Promise<PinRe
   try {
     if (await pinIdentityTaken(nameKey, dateOfBirth, user.id)) return fail("duplicate", lang);
   } catch (e) {
-    console.error("[pin-setup] duplicate check failed:", e instanceof Error ? e.message : e);
+    console.error("[pin-setup] duplicate check failed:", errorMessage(e));
     return fail("failed", lang);
   }
 
@@ -114,7 +115,7 @@ export async function setUpOwnPin(raw: PinSetupInput, lang: Lang): Promise<PinRe
   try {
     converted = await convertToPin(user.id, { firstName, lastName, nameKey, dateOfBirth }, input.pin, session.id);
   } catch (e) {
-    console.error("[pin-setup] convert failed:", e instanceof Error ? e.message : e);
+    console.error("[pin-setup] convert failed:", errorMessage(e));
     return fail("failed", lang);
   }
   if (converted === "duplicate") return fail("duplicate", lang);

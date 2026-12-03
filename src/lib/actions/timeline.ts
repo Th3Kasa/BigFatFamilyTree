@@ -27,6 +27,7 @@ import {
 } from "@/lib/media/limits";
 import { parseVideoLink } from "@/lib/media/video";
 import { getViewer, type Viewer } from "@/lib/timeline/viewer";
+import { errorMessage } from "@/lib/db/errors";
 
 type Result<T = object> = ({ success: true } & T) | { success: false; error: string };
 
@@ -408,7 +409,7 @@ export async function deletePost(postId: string): Promise<Result> {
     try {
       await binDeletedPostPhotos(20);
     } catch (e) {
-      console.error("[drive] binning deleted photos failed:", e instanceof Error ? e.message : e);
+      console.error("[drive] binning deleted photos failed:", errorMessage(e));
     }
   });
   return { success: true };

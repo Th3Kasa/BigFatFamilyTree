@@ -17,6 +17,7 @@ import {
   userAgentHint,
   type DeviceRow,
 } from "@/lib/auth/pin-device";
+import { errorMessage } from "@/lib/db/errors";
 
 // "Remember this device": the I/O half. app_service only; pin_devices has no
 // client policies (migration 27). Nothing here logs or audits a token, and the
@@ -125,7 +126,7 @@ export async function forgetCurrentDevice(): Promise<void> {
   try {
     await deleteCurrentRow();
   } catch (e) {
-    console.error("[pin-device] could not delete the device row:", e instanceof Error ? e.message : e);
+    console.error("[pin-device] could not delete the device row:", errorMessage(e));
   }
   try {
     await clearDeviceCookie();
@@ -191,7 +192,7 @@ export async function rememberDevice(profileId: string): Promise<void> {
       after: { event: "pin_device_remembered", device: hint },
     });
   } catch (e) {
-    console.error("[pin-device] remember failed:", e instanceof Error ? e.message : e);
+    console.error("[pin-device] remember failed:", errorMessage(e));
   }
 }
 
@@ -202,7 +203,7 @@ export async function touchDevice(deviceId: string): Promise<void> {
     await withService(null, (tx) => tx.update(pinDevices).set({ last_used_at: new Date().toISOString() }).where(eq(pinDevices.id, deviceId)));
     if (token) await setDeviceCookie(token);
   } catch (e) {
-    console.error("[pin-device] touch failed:", e instanceof Error ? e.message : e);
+    console.error("[pin-device] touch failed:", errorMessage(e));
   }
 }
 
@@ -228,7 +229,7 @@ export async function revokeDevices(actorId: string, profileId: string, reason: 
     }
     return count;
   } catch (e) {
-    console.error("[pin-device] revoke failed:", e instanceof Error ? e.message : e);
+    console.error("[pin-device] revoke failed:", errorMessage(e));
     return 0;
   }
 }

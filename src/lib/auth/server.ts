@@ -17,6 +17,7 @@ import { isPlaceholderEmail, updatePasswordRedirect } from "@/lib/auth/pin-setup
 import { bootstrapAdminEmails, isBootstrapAdmin } from "@/lib/auth/bootstrap";
 import { promoteIfNoAdmins } from "@/lib/auth/bootstrap-admin";
 import { checkLimitStrict, resetLimit } from "@/lib/ratelimit";
+import { errorMessage } from "@/lib/db/errors";
 
 // Better Auth: the one place sessions are created and checked.
 //
@@ -109,7 +110,7 @@ export async function passwordSignInAllowed(userId: string): Promise<boolean> {
     const isAdmin = row.role === "admin" || row.isSuperAdmin;
     return updatePasswordRedirect({ login: row.loginMethod }, { email: row.email, isAdmin }) === null;
   } catch (e) {
-    console.error("[auth] could not read the account kind:", e instanceof Error ? e.message : e);
+    console.error("[auth] could not read the account kind:", errorMessage(e));
     return false;
   }
 }
@@ -289,7 +290,7 @@ function createAuth() {
               const owner = await internal.findUserById(created.userId);
               if (owner && isBootstrapAdmin(owner.email)) await promoteIfNoAdmins(owner.id);
             } catch (err) {
-              console.error("[bootstrap admin] failed:", err instanceof Error ? err.message : err);
+              console.error("[bootstrap admin] failed:", errorMessage(err));
             }
           },
         },
@@ -324,7 +325,7 @@ function createAuth() {
         try {
           await ctx.context.internalAdapter.updateUser(found.value, { emailVerified: true });
         } catch (err) {
-          console.error("[auth] could not mark the email confirmed:", err instanceof Error ? err.message : err);
+          console.error("[auth] could not mark the email confirmed:", errorMessage(err));
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
@@ -339,7 +340,7 @@ function createAuth() {
         try {
           await rehashLegacyCredential(ctx.context.internalAdapter, signedIn, password);
         } catch (err) {
-          console.error("[auth] bcrypt rehash failed:", err instanceof Error ? err.message : err);
+          console.error("[auth] bcrypt rehash failed:", errorMessage(err));
         }
       }),
     },

@@ -5,6 +5,7 @@ import { people, profiles } from "@/lib/db/schema";
 import { withService, type Tx } from "@/lib/db/service";
 import { getDisplayName } from "@/lib/utils";
 import { EMAIL_FROM, approvedEmail, newRequestEmail, newSuggestionEmail, type EmailPayload } from "./payloads";
+import { errorMessage } from "@/lib/db/errors";
 
 // Optional email notifications through the Resend REST API. Everything here is
 // best-effort: no RESEND_API_KEY means "skip silently", and a failure is logged
@@ -34,7 +35,7 @@ export async function sendEmail(to: string[], payload: EmailPayload): Promise<vo
     });
     if (!res.ok) console.error("[notify] Resend responded", res.status);
   } catch (e) {
-    console.error("[notify] sending failed:", e instanceof Error ? e.message : e);
+    console.error("[notify] sending failed:", errorMessage(e));
   }
 }
 
@@ -44,7 +45,7 @@ async function safely(fn: () => Promise<void>): Promise<void> {
   try {
     await fn();
   } catch (e) {
-    console.error("[notify] failed:", e instanceof Error ? e.message : e);
+    console.error("[notify] failed:", errorMessage(e));
   }
 }
 

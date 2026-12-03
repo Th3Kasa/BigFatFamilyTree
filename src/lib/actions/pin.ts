@@ -27,6 +27,7 @@ import { setUpOwnPin } from "@/lib/auth/pin-setup-session";
 import type { PinSetupInput } from "@/lib/auth/pin-setup";
 import { pinMessage, type ChangePinInput, type PinJoinInput, type PinSignInInput } from "@/lib/auth/pin-validation";
 import type { MemberActionResult } from "@/lib/members/types";
+import { errorMessage } from "@/lib/db/errors";
 
 // Thin server-action wrappers. The real work (and every rule) lives in
 // src/lib/auth/pin-session.ts and is re-checked there; admin actions re-check the
@@ -89,7 +90,7 @@ export async function resetMemberPin(input: { profileId: string }): Promise<Memb
   try {
     target = await readPinResetTarget(parsed.data.profileId);
   } catch (e) {
-    console.error("[reset-pin] could not read the member:", e instanceof Error ? e.message : e);
+    console.error("[reset-pin] could not read the member:", errorMessage(e));
     return { ok: false, error: t("Couldn't reset the PIN. Please try again.", "تعذّرت إعادة تعيين الرمز. حاول مرة أخرى.") };
   }
   if (!target) return { ok: false, error: t("That member no longer exists.", "هذا العضو لم يعد موجودًا.") };
@@ -116,7 +117,7 @@ export async function resetMemberPin(input: { profileId: string }): Promise<Memb
     // EVERY session of that member, in one transaction.
     await resetPinByAdmin(ctx.userId, target.id, pin);
   } catch (e) {
-    console.error("[reset-pin] update failed:", e instanceof Error ? e.message : e);
+    console.error("[reset-pin] update failed:", errorMessage(e));
     return { ok: false, error: t("Couldn't reset the PIN. Please try again.", "تعذّرت إعادة تعيين الرمز. حاول مرة أخرى.") };
   }
   // Devices that remembered the old PIN start again.
@@ -155,7 +156,7 @@ export async function makeNewFamilyPin(): Promise<MemberActionResult<{ pin: stri
     revalidatePath("/admin/members");
     return { ok: true, data: { pin } };
   } catch (e) {
-    console.error("[family-pin] rotate failed:", e instanceof Error ? e.message : e);
+    console.error("[family-pin] rotate failed:", errorMessage(e));
     return { ok: false, error: t("Couldn't make a new family PIN. Please try again.", "تعذّر إنشاء رمز عائلة جديد. حاول مرة أخرى.") };
   }
 }

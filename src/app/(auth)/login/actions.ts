@@ -8,6 +8,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { writeCredentialHash } from "@/lib/auth/credentials";
 import { isBootstrapAdmin, bootstrapPasswordFor } from "@/lib/auth/bootstrap";
 import { BOOTSTRAP_FAILED, countAdmins, promoteIfNoAdmins } from "@/lib/auth/bootstrap-admin";
+import { errorMessage } from "@/lib/db/errors";
 
 // Every failure, whatever the cause (unknown email, admins already exist,
 // database error), returns this same result.
@@ -51,7 +52,7 @@ export async function ensureBootstrapUser(
 
     return (await promoteIfNoAdmins(userId)) ? { ok: true } : FAILED;
   } catch (e) {
-    console.error("[bootstrap] failed:", e instanceof Error ? e.message : e);
+    console.error("[bootstrap] failed:", errorMessage(e));
     return FAILED;
   }
 }

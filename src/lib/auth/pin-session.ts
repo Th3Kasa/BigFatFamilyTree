@@ -49,6 +49,7 @@ import {
   type PinMessageCode,
   type PinSignInInput,
 } from "@/lib/auth/pin-validation";
+import { errorMessage } from "@/lib/db/errors";
 
 // PIN sign-in, join and change. Server-only. The database and credential work
 // (app_service, Better Auth) lives in lib/auth/pin-accounts.ts; the rules live here.
@@ -142,7 +143,7 @@ async function findPinProfile(nameKey: string, dateOfBirth: string): Promise<Pin
     const id = await findPinProfileId(nameKey, dateOfBirth);
     return id ? { id } : null;
   } catch (e) {
-    console.error("[pin-signin] account lookup failed:", e instanceof Error ? e.message : e);
+    console.error("[pin-signin] account lookup failed:", errorMessage(e));
     return null;
   }
 }
@@ -277,7 +278,7 @@ async function saveFallbackBirthday(profile: { id: string; name_key: string }, d
   try {
     if ((await saveBirthdayIfMissing(profile.id, dateOfBirth)) !== "saved") return;
   } catch (e) {
-    console.error("[pin-signin] could not save the birthday:", e instanceof Error ? e.message : e);
+    console.error("[pin-signin] could not save the birthday:", errorMessage(e));
     return;
   }
   // Its lockout key moves from (name, no birthday) to (name, birthday).
@@ -442,7 +443,7 @@ export async function checkFamilyPinForJoin(rawFamilyPin: string, lang: Lang): P
   try {
     expected = await getOrCreateFamilyPin();
   } catch (e) {
-    console.error("[pin-join] family PIN unavailable:", e instanceof Error ? e.message : e);
+    console.error("[pin-join] family PIN unavailable:", errorMessage(e));
     return failStep("failed", lang);
   }
   if (!constantTimeEqual(parsed.data, expected)) return failStep("family_pin_wrong", lang);
@@ -454,7 +455,7 @@ async function ticketIsValid(ticket: string): Promise<boolean | "unavailable"> {
   try {
     return verifyJoinTicket(ticket, await getOrCreateFamilyPin(), env().APP_HMAC_SECRET);
   } catch (e) {
-    console.error("[pin-join] family PIN unavailable:", e instanceof Error ? e.message : e);
+    console.error("[pin-join] family PIN unavailable:", errorMessage(e));
     return "unavailable";
   }
 }
@@ -589,7 +590,7 @@ export async function changeOwnPin(raw: ChangePinInput, lang: Lang): Promise<Pin
     // transaction (this one stays).
     await replaceOwnPin(user.id, newPin, session.id);
   } catch (e) {
-    console.error("[pin-change] update failed:", e instanceof Error ? e.message : e);
+    console.error("[pin-change] update failed:", errorMessage(e));
     return fail("failed", lang);
   }
   await clearPinLockout(lockId);

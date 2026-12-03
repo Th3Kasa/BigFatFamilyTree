@@ -10,6 +10,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { writeCredentialHash } from "@/lib/auth/credentials";
 import { isFreshSignIn, SETUP_FRESH_SESSION_MS } from "@/lib/auth/pin-setup";
 import { writeAudit } from "@/lib/members/account-admin";
+import { errorMessage } from "@/lib/db/errors";
 
 // /update-password for a SIGNED-IN email account (e.g. an admin who signs in
 // by magic link and wants a password). Reset and invitation links do not come
@@ -63,7 +64,7 @@ export async function setMyPassword(password: unknown): Promise<SetPasswordResul
       await tx.delete(session).where(and(eq(session.userId, user.id), ne(session.id, mine.id)));
     });
   } catch (e) {
-    console.error("[update-password] failed:", e instanceof Error ? e.message : e);
+    console.error("[update-password] failed:", errorMessage(e));
     return { ok: false, code: "failed" };
   }
   await writeAudit({ actorId: user.id, rowId: user.id, operation: "update", before: null, after: { event: "password_set" } });

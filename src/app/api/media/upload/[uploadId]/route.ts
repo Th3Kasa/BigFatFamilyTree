@@ -7,6 +7,7 @@ import { withService } from "@/lib/db/service";
 import { mediaUploads } from "@/lib/db/schema";
 import { DriveError, sendChunk } from "@/lib/drive/client";
 import { isPhotoType, sniffMatches, UPLOAD_CHUNK_BYTES } from "@/lib/media/limits";
+import { errorMessage } from "@/lib/db/errors";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
@@ -54,7 +55,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
         .limit(1),
     );
   } catch (e) {
-    console.error("[media] upload lookup failed:", e instanceof Error ? e.message : e);
+    console.error("[media] upload lookup failed:", errorMessage(e));
     return fail("Upload failed. Please try again.", 503);
   }
   if (!row || row.user_id !== user.id) return fail("Unknown upload.", 404);

@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getSignedInUserId } from "@/lib/members/auth";
 import { cleanPath } from "@/lib/presence/rules";
 import { recordHeartbeat } from "@/lib/presence/store";
+import { errorMessage } from "@/lib/db/errors";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,7 @@ export async function POST(request: NextRequest) {
     await recordHeartbeat(auth.userId, path);
   } catch (err) {
     // Presence is a nicety: an Upstash outage must never break a page.
-    console.error("[presence] heartbeat not recorded:", err instanceof Error ? err.message : err);
+    console.error("[presence] heartbeat not recorded:", errorMessage(err));
     return reply(503);
   }
   return reply(204);

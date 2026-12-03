@@ -6,6 +6,7 @@ import { PHOTO_BUCKET, photoStoragePath } from "@/lib/storage/photo-path";
 import { getObject } from "@/lib/storage/r2";
 import { PHOTO_SIZES, type PhotoSize } from "@/lib/storage/sign";
 import { resizeForDisplay } from "@/lib/media/resize";
+import { errorMessage } from "@/lib/db/errors";
 
 const notFound = () => new NextResponse("Not found", { status: 404, headers: { "cache-control": "no-store" } });
 
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest) {
     if (!(await canAccessObject(user.id, PHOTO_BUCKET, "read", path))) return notFound();
     file = await getObject(PHOTO_BUCKET, path);
   } catch (e) {
-    console.error("[photos] read failed:", e instanceof Error ? e.message : e);
+    console.error("[photos] read failed:", errorMessage(e));
     return notFound();
   }
   if (!file) return notFound();

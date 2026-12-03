@@ -5,6 +5,7 @@ import { memberRead } from "@/lib/data/read";
 import { completeConnection, DriveError } from "@/lib/drive/client";
 import { BadKeyError } from "@/lib/drive/crypto";
 import { getViewer } from "@/lib/timeline/viewer";
+import { errorMessage } from "@/lib/db/errors";
 
 const STATE_COOKIE = "bfft_drive_state";
 
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
     await completeConnection(code, new URL("/api/drive/callback", request.url).toString(), viewer.userId);
     return back("connected");
   } catch (e) {
-    console.error("[drive] connect failed:", e instanceof Error ? e.message : e);
+    console.error("[drive] connect failed:", errorMessage(e));
     if (e instanceof BadKeyError) return back("bad-key");
     if (e instanceof DriveError && e.status === 400) return back("missing-permission");
     if (e instanceof DriveError && e.code !== "unknown") return back(e.code);

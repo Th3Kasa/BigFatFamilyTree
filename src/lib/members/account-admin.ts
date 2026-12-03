@@ -190,7 +190,7 @@ export async function writeAudit(entry: {
       }),
     );
   } catch (e) {
-    console.error("[audit] could not write entry:", e instanceof Error ? e.message : e);
+    console.error("[audit] could not write entry:", errorMessage(e));
   }
 }
 

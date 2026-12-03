@@ -9,6 +9,7 @@ import { softRead } from "@/lib/data/read";
 import { MembersAdmin } from "@/components/members/MembersAdmin";
 import { getOrCreateFamilyPin } from "@/lib/auth/family-pin";
 import { cardClass, displayFont } from "@/components/members/primitives";
+import { errorMessage } from "@/lib/db/errors";
 
 export const metadata: Metadata = { title: "Members" };
 export const dynamic = "force-dynamic";
@@ -32,7 +33,7 @@ export default async function AdminMembersPage() {
   // The family PIN is shown to the owner only. The first read creates it.
   const familyPin = ctx.isSuperAdmin
     ? await getOrCreateFamilyPin().catch((e: unknown) => {
-        console.error("[admin/members] family PIN unavailable:", e instanceof Error ? e.message : e);
+        console.error("[admin/members] family PIN unavailable:", errorMessage(e));
         return null;
       })
     : null;

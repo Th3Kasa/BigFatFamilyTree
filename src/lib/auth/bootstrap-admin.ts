@@ -2,6 +2,7 @@ import "server-only";
 import { count, eq, sql } from "drizzle-orm";
 import { withService, type Tx } from "@/lib/db/service";
 import { profiles } from "@/lib/db/schema";
+import { errorMessage } from "@/lib/db/errors";
 
 // BOOTSTRAP_ADMIN_CREDENTIALS exists to create the FIRST admin of a fresh
 // install. Once any admin exists it does nothing: it never re-promotes anyone
@@ -19,7 +20,7 @@ export async function countAdmins(tx?: Tx): Promise<number | null> {
   try {
     return tx ? await run(tx) : await withService(null, run);
   } catch (e) {
-    console.error("[bootstrap] could not count admins:", e instanceof Error ? e.message : e);
+    console.error("[bootstrap] could not count admins:", errorMessage(e));
     return null;
   }
 }
@@ -42,7 +43,7 @@ export async function promoteIfNoAdmins(userId: string): Promise<boolean> {
       return promoted.length === 1;
     });
   } catch (e) {
-    console.error("[bootstrap] promotion failed:", e instanceof Error ? e.message : e);
+    console.error("[bootstrap] promotion failed:", errorMessage(e));
     return false;
   }
 }

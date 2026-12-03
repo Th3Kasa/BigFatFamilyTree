@@ -5,6 +5,7 @@ import { withUser } from "@/lib/db/client";
 import { postMedia } from "@/lib/db/schema";
 import { downloadFile, DriveError } from "@/lib/drive/client";
 import { resizeForDisplay } from "@/lib/media/resize";
+import { errorMessage } from "@/lib/db/errors";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -39,7 +40,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         .limit(1),
     );
   } catch (e) {
-    console.error("[media] lookup failed:", e instanceof Error ? e.message : e);
+    console.error("[media] lookup failed:", errorMessage(e));
   }
   if (!media) return new NextResponse("Not found", { status: 404 });
 

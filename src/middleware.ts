@@ -16,6 +16,7 @@ import {
   signApproval,
   verifyApproval,
 } from "@/lib/auth/gate";
+import { errorMessage } from "@/lib/db/errors";
 
 // /api/me/status checks the session itself and answers signed-out callers with
 // a 401 (a JSON poller can't follow a redirect to the login page).
@@ -91,7 +92,7 @@ function configuredR2Sources(): string[] {
     const e = env();
     r2Sources = r2ConnectSources(e.R2_ACCOUNT_ID, e.R2_BUCKET);
   } catch (err) {
-    console.error("[middleware] R2 origin unavailable for the CSP:", err instanceof Error ? err.message : err);
+    console.error("[middleware] R2 origin unavailable for the CSP:", errorMessage(err));
     return [];
   }
   return r2Sources;
@@ -128,7 +129,7 @@ async function sessionFor(request: NextRequest): Promise<{ userId: string | null
     const { headers, response } = await getAuth().api.getSession({ headers: request.headers, returnHeaders: true });
     return { userId: response?.user.id ?? null, setCookies: headers.getSetCookie() };
   } catch (e) {
-    console.error("[middleware] session lookup failed:", e instanceof Error ? e.message : e);
+    console.error("[middleware] session lookup failed:", errorMessage(e));
     return { userId: null, setCookies: [] };
   }
 }
@@ -195,7 +196,7 @@ export async function middleware(request: NextRequest) {
         else clearCookie = true;
       } catch (e) {
         // Routing is a convenience; RLS is the gate. Fail open, don't cache.
-        console.error("[middleware] approval lookup failed:", e instanceof Error ? e.message : e);
+        console.error("[middleware] approval lookup failed:", errorMessage(e));
       }
     }
   }

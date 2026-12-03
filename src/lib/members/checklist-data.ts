@@ -5,6 +5,7 @@ import { inSavepoint } from "@/lib/db/result";
 import { events, people, profiles, relativeSuggestions } from "@/lib/db/schema";
 import { isApproved } from "./approval";
 import { buildChecklist, type ChecklistData } from "./checklist";
+import { errorMessage } from "@/lib/db/errors";
 
 /**
  * The profile-completion checklist for a signed-in, approved member, or null
@@ -62,7 +63,7 @@ export async function loadProfileChecklist(tx: Tx, userId: string): Promise<Chec
       invitedRelative: (suggestions.data?.[0]?.n ?? 0) > 0,
     });
   } catch (e) {
-    console.error("[checklist] failed:", e);
+    console.error("[checklist] failed:", errorMessage(e));
     return null;
   }
 }

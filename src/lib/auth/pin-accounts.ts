@@ -145,7 +145,7 @@ async function startSession(email: string, password: string): Promise<boolean> {
     );
     return true;
   } catch (e) {
-    console.error("[pin] could not start the session:", e instanceof Error ? e.message : e);
+    console.error("[pin] could not start the session:", errorMessage(e));
     return false;
   }
 }

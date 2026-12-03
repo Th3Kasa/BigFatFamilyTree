@@ -8,6 +8,7 @@ import { profiles } from "@/lib/db/schema";
 import { getAuth } from "@/lib/auth/server";
 import { toAccountUser, type AccountUser } from "@/lib/auth/account-user";
 import { safeNextPath } from "@/lib/auth/safe-next";
+import { errorMessage } from "@/lib/db/errors";
 
 // Who is signed in, for server code (Better Auth sessions; replaced the old Supabase getUser call).
 //
@@ -46,7 +47,7 @@ export const getCurrentSession = cache(async (): Promise<CurrentSession | null> 
     };
   } catch (e) {
     // An unreachable database must read as "signed out", never as a crash or a guess.
-    console.error("[auth] session lookup failed:", e instanceof Error ? e.message : e);
+    console.error("[auth] session lookup failed:", errorMessage(e));
     return null;
   }
 });
@@ -84,7 +85,7 @@ export const getAccountUser = cache(async (): Promise<AccountUser | null> => {
     );
     return toAccountUser(user, profile);
   } catch (e) {
-    console.error("[auth] could not read the account profile:", e instanceof Error ? e.message : e);
+    console.error("[auth] could not read the account profile:", errorMessage(e));
     return toAccountUser(user, null);
   }
 });

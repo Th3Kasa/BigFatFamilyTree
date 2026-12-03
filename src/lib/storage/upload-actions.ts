@@ -8,6 +8,7 @@ import { checkLimitStrict } from "@/lib/ratelimit";
 import { authorizedUploadUrl, canAccessObject } from "./access";
 import { isSafeStoragePath } from "./photo-path";
 import { getObject, headObject } from "./r2";
+import { errorMessage } from "@/lib/db/errors";
 
 // Profile photo uploads, browser -> R2 directly (replaces supabase-js uploads
 // to the `photos` bucket):
@@ -76,7 +77,7 @@ export async function startPhotoUpload(input: { personId?: string | null; conten
     if (!uploadUrl) return { ok: false, error: NOT_ALLOWED };
     return { ok: true, path, uploadUrl };
   } catch (e) {
-    console.error("[photos] could not start an upload:", e instanceof Error ? e.message : e);
+    console.error("[photos] could not start an upload:", errorMessage(e));
     return { ok: false, error: FAILED };
   }
 }
@@ -102,7 +103,7 @@ export async function finishPhotoUpload(path: string): Promise<FinishPhotoUpload
     if (!head || !sniffMatches(type, head.bytes)) return { ok: false, error: NOT_A_PHOTO };
     return { ok: true };
   } catch (e) {
-    console.error("[photos] could not confirm an upload:", e instanceof Error ? e.message : e);
+    console.error("[photos] could not confirm an upload:", errorMessage(e));
     return { ok: false, error: FAILED };
   }
 }
