@@ -60,9 +60,41 @@ export function credentialLimiterFor(pathname: string): "authSignIn" | "auth" {
   return pathname.replace(/\/+$/, "") === "/api/auth/sign-in/email" ? "authSignIn" : "auth";
 }
 
+/**
+ * The R2 origins the browser may connect to: this account's endpoint and this
+ * bucket's virtual-hosted address (presigned upload URLs are
+ * https://<bucket>.<account>.r2.cloudflarestorage.com/...). Never a wildcard,
+ * which would let a script send data to anyone's R2 bucket. Values that don't
+ * look like an account id / bucket name give no R2 origin at all (uploads then
+ * fail closed).
+ */
+export function r2ConnectSources(accountId: string | undefined, bucket: string | undefined): string[] {
+  if (!accountId || !/^[0-9a-f]{32}$/i.test(accountId)) return [];
+  const account = accountId.toLowerCase();
+  const out = [`https://${account}.r2.cloudflarestorage.com`];
+  if (bucket && /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) out.push(`https://${bucket}.${account}.r2.cloudflarestorage.com`);
+  return out;
+}
+
 /** The Content-Security-Policy. Browser uploads go straight to R2 with presigned URLs. */
-export function contentSecurityPolicy(isDevelopment: boolean): string {
-  return `default-src 'self'; img-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline'${isDevelopment ? " 'unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.r2.cloudflarestorage.com; font-src 'self' data:; worker-src blob:; frame-src https://www.youtube-nocookie.com https://www.facebook.com https://www.instagram.com; frame-ancestors 'none'`;
+export function contentSecurityPolicy(isDevelopment: boolean, r2Sources: readonly string[]): string {
+  const connect = ["'self'", ...r2Sources].join(" ");
+  return `default-src 'self'; img-src 'self' data: blob: https:; script-src 'self' 'unsafe-inline'${isDevelopment ? " 'unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; connect-src ${connect}; font-src 'self' data:; worker-src blob:; frame-src https://www.youtube-nocookie.com https://www.facebook.com https://www.instagram.com; frame-ancestors 'none'`;
+}
+
+let r2Sources: string[] | null = null;
+
+/** R2 origins from the environment (not secrets), read once. Unreadable env: none. */
+function configuredR2Sources(): string[] {
+  if (r2Sources) return r2Sources;
+  try {
+    const e = env();
+    r2Sources = r2ConnectSources(e.R2_ACCOUNT_ID, e.R2_BUCKET);
+  } catch (err) {
+    console.error("[middleware] R2 origin unavailable for the CSP:", err instanceof Error ? err.message : err);
+    return [];
+  }
+  return r2Sources;
 }
 
 function applySecurityHeaders(res: NextResponse) {
@@ -74,7 +106,7 @@ function applySecurityHeaders(res: NextResponse) {
     "Strict-Transport-Security",
     "max-age=63072000; includeSubDomains; preload",
   );
-  res.headers.set("Content-Security-Policy", contentSecurityPolicy(process.env.NODE_ENV === "development"));
+  res.headers.set("Content-Security-Policy", contentSecurityPolicy(process.env.NODE_ENV === "development", configuredR2Sources()));
   return res;
 }
 

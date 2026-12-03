@@ -44,13 +44,33 @@ describe("middleware: credential endpoints and CSP", () => {
     expect(rl).toMatch(/signInAccountDay: new Ratelimit\(\{ redis, limiter: Ratelimit\.slidingWindow\(30, "24 h"\)/);
   });
 
-  it("CSP lets the browser reach R2 for uploads and nothing of Supabase", async () => {
-    const { contentSecurityPolicy } = await import("@/middleware");
-    const csp = contentSecurityPolicy(false);
-    expect(csp).toContain("connect-src 'self' https://*.r2.cloudflarestorage.com;");
+  it("CSP lets the browser reach this account's R2 bucket for uploads, no wildcard, nothing of Supabase", async () => {
+    const { contentSecurityPolicy, r2ConnectSources } = await import("@/middleware");
+    const sources = r2ConnectSources("0123456789ABCDEF0123456789abcdef", "bfft-media");
+    expect(sources).toEqual([
+      "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
+      "https://bfft-media.0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
+    ]);
+    const csp = contentSecurityPolicy(false, sources);
+    expect(csp).toContain(
+      "connect-src 'self' https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com https://bfft-media.0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com;",
+    );
+    expect(csp).not.toContain("*.r2.cloudflarestorage.com");
+    expect(csp).not.toMatch(/connect-src[^;]*\*/);
     expect(csp).not.toMatch(/supabase/i);
     expect(csp).not.toContain("unsafe-eval");
-    expect(contentSecurityPolicy(true)).toContain("'unsafe-eval'");
+    expect(contentSecurityPolicy(true, sources)).toContain("'unsafe-eval'");
     expect(csp).toContain("frame-ancestors 'none'");
+  });
+
+  it("CSP: a missing or malformed account id gives no R2 origin (uploads fail closed, never a wildcard)", async () => {
+    const { contentSecurityPolicy, r2ConnectSources } = await import("@/middleware");
+    expect(r2ConnectSources(undefined, "bfft-media")).toEqual([]);
+    expect(r2ConnectSources("*", "bfft-media")).toEqual([]);
+    expect(r2ConnectSources("evil.example.com/0123456789abcdef0123456789abcdef", "b")).toEqual([]);
+    expect(r2ConnectSources("0123456789abcdef0123456789abcdef", "*")).toEqual([
+      "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com",
+    ]);
+    expect(contentSecurityPolicy(false, [])).toContain("connect-src 'self';");
   });
 });
