@@ -11,7 +11,7 @@ import { safeNextPath } from "@/lib/auth/safe-next";
 
 // Who is signed in, for server code (Better Auth sessions; replaced the old Supabase getUser call).
 //
-// Always checked against the database (the 5-minute cookie cache is only for
+// Always checked against the database (the 60-second cookie cache is only for
 // the middleware's routing), and memoised per request with React's cache(), so
 // any number of server components and actions can ask without extra queries.
 

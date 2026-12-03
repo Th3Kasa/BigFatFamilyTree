@@ -25,8 +25,11 @@ import { checkLimitStrict, resetLimit } from "@/lib/ratelimit";
 //    have no privileges on them.
 //  * Sessions live in the database, 30 days, extended once a day while used;
 //    the cookie is httpOnly, SameSite=Lax and Secure in production. A signed
-//    5-minute cookie cache spares the middleware a query per request; server
-//    code that decides anything reads the database (lib/auth/session.ts).
+//    60-second cookie cache spares the middleware a query per request, so a
+//    revoked session (sign-out elsewhere, a new PIN or password) can still be
+//    ROUTED as signed in for at most a minute; server code that decides
+//    anything reads the database every time (lib/auth/session.ts,
+//    disableCookieCache), so it never acts on a revoked session.
 //  * Passwords: new hashes are scrypt; bcrypt hashes imported from Supabase are
 //    verified with bcryptjs and rehashed to scrypt after a successful sign-in.
 //  * Public sign-up is off: accounts are made only by the family-PIN join, an
@@ -42,6 +45,8 @@ export const AUTH_COOKIE_PREFIX = "bfft";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 /** A session in use is extended at most once a day. */
 export const SESSION_UPDATE_AGE_SECONDS = 60 * 60 * 24;
+/** How long the middleware may trust the signed session cookie cache without a database read. */
+export const SESSION_COOKIE_CACHE_SECONDS = 60;
 /** Sign-in links and password-reset links: one hour (the old Supabase emails said so). */
 export const EMAIL_LINK_TTL_SECONDS = 60 * 60;
 
@@ -252,7 +257,7 @@ function createAuth() {
     session: {
       expiresIn: SESSION_TTL_SECONDS,
       updateAge: SESSION_UPDATE_AGE_SECONDS,
-      cookieCache: { enabled: true, maxAge: 5 * 60, strategy: "compact" },
+      cookieCache: { enabled: true, maxAge: SESSION_COOKIE_CACHE_SECONDS, strategy: "compact" },
       additionalFields: {
         authMethod: { type: "string", required: false, input: false },
       },

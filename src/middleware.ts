@@ -117,7 +117,10 @@ function clientIp(request: NextRequest): string {
 /**
  * The signed-in user for routing, plus any Set-Cookie headers Better Auth
  * produced (a session extended today, a refreshed cookie cache). No session
- * cookie means no lookup at all. A failed lookup reads as signed out.
+ * cookie means no lookup at all. A failed lookup reads as signed out. This may
+ * answer from Better Auth's signed cookie cache (60 seconds,
+ * SESSION_COOKIE_CACHE_SECONDS): routing only; server code re-checks the
+ * database on every request (lib/auth/session.ts).
  */
 async function sessionFor(request: NextRequest): Promise<{ userId: string | null; setCookies: string[] }> {
   if (!getSessionCookie(request, { cookiePrefix: AUTH_COOKIE_PREFIX })) return { userId: null, setCookies: [] };

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import bcrypt from "bcryptjs";
-import { authMethodFor, rehashLegacyCredential, runAsPinSignIn, trustedOriginsFrom, type CredentialStore } from "./server";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  authMethodFor,
+  rehashLegacyCredential,
+  runAsPinSignIn,
+  SESSION_COOKIE_CACHE_SECONDS,
+  trustedOriginsFrom,
+  type CredentialStore,
+} from "./server";
 import { hashPassword, isLegacyBcryptHash, verifyStoredPassword } from "./password";
 
 function store(initial: string | null): CredentialStore & { hash: string | null; writes: number } {
@@ -60,5 +69,15 @@ describe("trusted origins", () => {
       "https://staging.example.com",
     ]);
     expect(trustedOriginsFrom("*")).toEqual([]);
+  });
+});
+
+describe("session cookie cache", () => {
+  it("the middleware trusts the signed cookie cache for 60 seconds at most", () => {
+    expect(SESSION_COOKIE_CACHE_SECONDS).toBe(60);
+    const code = readFileSync(path.join(process.cwd(), "lib/auth/server.ts"), "utf8");
+    expect(code).toContain('cookieCache: { enabled: true, maxAge: SESSION_COOKIE_CACHE_SECONDS, strategy: "compact" }');
+    // Server code never answers from the cache.
+    expect(readFileSync(path.join(process.cwd(), "lib/auth/session.ts"), "utf8")).toContain("disableCookieCache: true");
   });
 });
