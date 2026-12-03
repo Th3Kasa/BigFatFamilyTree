@@ -33,14 +33,18 @@ const TARGET = "33333333-3333-4333-8333-333333333333";
 const CARD = "44444444-4444-4444-8444-444444444444";
 const KID1 = "55555555-5555-4555-8555-555555555555";
 const KID2 = "66666666-6666-4666-8666-666666666666";
+const OWNER = "77777777-7777-4777-8777-777777777777";
+const OTHER_ADMIN = "88888888-8888-4888-8888-888888888888";
 
 function seed(opts: FakeOptions = {}, people: Row[] = []) {
   h.db = fakeDb(
     {
       profiles: [
-        { id: ADMIN, role: "admin" },
-        { id: EDITOR, role: "editor" },
-        { id: TARGET, role: "viewer" },
+        { id: ADMIN, role: "admin", is_super_admin: false },
+        { id: EDITOR, role: "editor", is_super_admin: false },
+        { id: TARGET, role: "viewer", is_super_admin: false },
+        { id: OWNER, role: "admin", is_super_admin: true },
+        { id: OTHER_ADMIN, role: "admin", is_super_admin: false },
       ],
       people,
     },
@@ -88,6 +92,7 @@ describe("updateUserRole", () => {
   });
 
   test("a PIN-only account can't be made an admin", async () => {
+    h.userId = OWNER;
     canBecomeAdmin.mockResolvedValue(false);
     expect(await updateUserRole(null, form({ userId: TARGET, role: "admin" }))).toEqual({ success: false, error: "Needs an email first." });
     expect(canBecomeAdmin).toHaveBeenCalledWith(TARGET);
@@ -101,12 +106,87 @@ describe("updateUserRole", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/admin");
   });
 
-  test("a database refusal (e.g. a role guard) comes back as its message", async () => {
-    seed({ fail: (t, op) => (t === "profiles" && op === "update" ? pgError("42501", "Only a super admin can change an admin.") : null) });
+  test("a database refusal (e.g. a role guard) comes back as a plain message", async () => {
+    seed({ fail: (t, op) => (t === "profiles" && op === "update" ? pgError("42501", "Only a super admin can change an admin.", "super_admin_required") : null) });
     expect(await updateUserRole(null, form({ userId: TARGET, role: "editor" }))).toEqual({
       success: false,
-      error: "Only a super admin can change an admin.",
+      error: "Only the owner can make or remove admins.",
     });
+    seed({ fail: (t, op) => (t === "profiles" && op === "update" ? pgError("P0001", "cannot remove the last admin", "last_admin") : null) });
+    expect(await updateUserRole(null, form({ userId: TARGET, role: "editor" }))).toEqual({
+      success: false,
+      error: "There must always be at least one admin. Make someone else an admin first.",
+    });
+  });
+
+  test("any other database error is a generic message, never the database's own text", async () => {
+    seed({
+      fail: (t, op) =>
+        t === "profiles" && op === "update" ? pgError("23514", 'new row for relation "profiles" violates check constraint "x" secret-detail') : null,
+    });
+    const r = await updateUserRole(null, form({ userId: TARGET, role: "editor" }));
+    expect(r).toEqual({ success: false, error: "Couldn't change the role. Please try again." });
+    expect(JSON.stringify(r)).not.toContain("secret-detail");
+    seed({ fail: (t, op) => (t === "profiles" && op === "update" ? new Error("Failed query: update … params: secret-detail") : null) });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await updateUserRole(null, form({ userId: TARGET, role: "editor" }))).toEqual({
+      success: false,
+      error: "Couldn't change the role. Please try again.",
+    });
+  });
+
+  test("an update RLS skipped (no row changed) is a failure, not a success", async () => {
+    seed({ canWrite: (t) => t !== "profiles" });
+    expect(await updateUserRole(null, form({ userId: TARGET, role: "editor" }))).toEqual({
+      success: false,
+      error: "Couldn't change the role. Please try again.",
+    });
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  test("owner rule (canActOn change_role): a normal admin can't make or remove admins, nothing is written", async () => {
+    expect(await updateUserRole(null, form({ userId: TARGET, role: "admin" }))).toEqual({
+      success: false,
+      error: "Only the owner can make or remove admins.",
+    });
+    expect(await updateUserRole(null, form({ userId: OTHER_ADMIN, role: "viewer" }))).toEqual({
+      success: false,
+      error: "Only the owner can make or remove admins.",
+    });
+    expect(canBecomeAdmin).not.toHaveBeenCalled();
+    expect(h.db.writes()).toEqual([]);
+  });
+
+  test("nobody changes the owner's account, not even the owner through this form", async () => {
+    for (const caller of [ADMIN, OWNER]) {
+      h.userId = caller;
+      expect(await updateUserRole(null, form({ userId: OWNER, role: "viewer" }))).toEqual({
+        success: false,
+        error: "The owner's account can't be changed.",
+      });
+    }
+    expect(h.db.writes()).toEqual([]);
+  });
+
+  test("the owner makes and removes admins", async () => {
+    h.userId = OWNER;
+    expect(await updateUserRole(null, form({ userId: TARGET, role: "admin" }))).toEqual({ success: true });
+    expect(canBecomeAdmin).toHaveBeenCalledWith(TARGET);
+    expect(await updateUserRole(null, form({ userId: OTHER_ADMIN, role: "editor" }))).toEqual({ success: true });
+    expect(h.db.tables.profiles.find((p) => p.id === TARGET)?.role).toBe("admin");
+    expect(h.db.tables.profiles.find((p) => p.id === OTHER_ADMIN)?.role).toBe("editor");
+  });
+
+  test("a missing target or an unchanged role writes nothing", async () => {
+    expect(await updateUserRole(null, form({ userId: "99999999-9999-4999-8999-999999999999", role: "editor" }))).toEqual({
+      success: false,
+      error: "That member no longer exists.",
+    });
+    expect(await updateUserRole(null, form({ userId: TARGET, role: "viewer" }))).toEqual({
+      success: false,
+      error: "That's already their role.",
+    });
+    expect(h.db.writes()).toEqual([]);
   });
 });
 
