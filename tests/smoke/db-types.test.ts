@@ -1,12 +1,13 @@
 import { describe, it, expectTypeOf } from "vitest";
-import type { Database } from "@/lib/db/types";
+import type { events, people, relationships } from "@/lib/db/schema";
 
+// The row types now come from the Drizzle schema (lib/db/schema.ts), which
+// replaced the generated Supabase `Database` type: the enums must stay exact.
 describe("Database types", () => {
-  it("exports a Database type with public schema", () => {
-    type Tables = Database["public"]["Tables"];
-    type PeopleRow = Tables["people"]["Row"];
-    type EventsRow = Tables["events"]["Row"];
-    type RelationshipsRow = Tables["relationships"]["Row"];
+  it("types the people, events and relationships rows from the schema", () => {
+    type PeopleRow = typeof people.$inferSelect;
+    type EventsRow = typeof events.$inferSelect;
+    type RelationshipsRow = typeof relationships.$inferSelect;
 
     expectTypeOf<PeopleRow["id"]>().toBeString();
     expectTypeOf<PeopleRow["gender"]>().toEqualTypeOf<"m" | "f" | "unknown">();

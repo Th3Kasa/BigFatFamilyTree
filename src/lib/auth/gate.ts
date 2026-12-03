@@ -16,7 +16,7 @@ const UNAPPROVED_ALLOWED_PREFIXES = ["/welcome", "/login", "/update-password", "
 const STATIC_FILE_EXT =
   /\.(png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|eot|css|js|map|webmanifest|txt|xml)$/i;
 
-/** Static files bypass auth entirely (no Supabase calls at all). */
+/** Static files bypass auth entirely (no session or database calls at all). */
 export function isStaticFile(pathname: string): boolean {
   return STATIC_FILE_EXT.test(pathname) || pathname === "/favicon.ico";
 }
