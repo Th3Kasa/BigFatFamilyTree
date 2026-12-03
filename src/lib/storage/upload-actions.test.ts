@@ -6,11 +6,13 @@ const m = vi.hoisted(() => ({
   canAccessObject: vi.fn(async () => true),
   headObject: vi.fn(async () => ({ contentLength: 100, contentType: "image/jpeg" }) as { contentLength: number; contentType: string | null } | null),
   getObject: vi.fn(async () => ({ bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), contentType: "image/jpeg" }) as { bytes: Uint8Array; contentType: string | null } | null),
+  checkLimitStrict: vi.fn(async (_key: string, _id: string) => ({ success: true, unavailable: false, reset: 0, remaining: 59 })),
 }));
 
 vi.mock("@/lib/auth/session", () => ({ getSessionUser: async () => m.user }));
 vi.mock("./access", () => ({ authorizedUploadUrl: m.authorizedUploadUrl, canAccessObject: m.canAccessObject }));
 vi.mock("./r2", () => ({ headObject: m.headObject, getObject: m.getObject }));
+vi.mock("@/lib/ratelimit", () => ({ checkLimitStrict: m.checkLimitStrict }));
 
 import { finishPhotoUpload, startPhotoUpload } from "./upload-actions";
 
@@ -71,6 +73,30 @@ describe("startPhotoUpload", () => {
     const path = inFolder.ok ? inFolder.path : "";
     expect(path.startsWith(`${PERSON}/`)).toBe(true);
     expect(ROOT_RE.test(path.slice(PERSON.length + 1))).toBe(true);
+  });
+
+  it("is rate limited per member, before anything is signed, and fails closed", async () => {
+    await startPhotoUpload({ contentType: "image/jpeg", size: 10 });
+    expect(m.checkLimitStrict).toHaveBeenCalledWith("photoUpload", m.user!.id);
+
+    m.checkLimitStrict.mockResolvedValueOnce({ success: false, unavailable: false, reset: 0, remaining: 0 });
+    expect(await startPhotoUpload({ contentType: "image/jpeg", size: 10 })).toEqual({
+      ok: false,
+      error: "That's a lot of photo uploads for one hour. Please try again later.",
+    });
+    m.checkLimitStrict.mockResolvedValueOnce({ success: false, unavailable: true, reset: 0, remaining: 0 });
+    expect(await startPhotoUpload({ contentType: "image/jpeg", size: 10 })).toEqual({
+      ok: false,
+      error: "Uploads are paused for a moment. Please try again shortly.",
+    });
+    expect(m.authorizedUploadUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("spends no token on input it refuses or a signed-out caller", async () => {
+    await startPhotoUpload({ contentType: "text/html", size: 10 });
+    m.user = null;
+    await startPhotoUpload({ contentType: "image/jpeg", size: 10 });
+    expect(m.checkLimitStrict).not.toHaveBeenCalled();
   });
 
   it("reports a storage failure without leaking it", async () => {

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { isPhotoType, MAX_PROFILE_PHOTO_BYTES, megabytes, sniffMatches, type PhotoType } from "@/lib/media/limits";
+import { checkLimitStrict } from "@/lib/ratelimit";
 import { authorizedUploadUrl, canAccessObject } from "./access";
 import { isSafeStoragePath } from "./photo-path";
 import { getObject, headObject } from "./r2";
@@ -32,6 +33,8 @@ const TOO_LARGE = `That photo is too large (${megabytes(MAX_PROFILE_PHOTO_BYTES)
 const SIGN_IN = "Please sign in.";
 const NOT_ALLOWED = "You can't change this photo.";
 const FAILED = "Upload failed. Please try again.";
+const PAUSED = "Uploads are paused for a moment. Please try again shortly.";
+const TOO_MANY = "That's a lot of photo uploads for one hour. Please try again later.";
 
 const startInput = z.object({
   personId: z
@@ -59,6 +62,12 @@ export async function startPhotoUpload(input: { personId?: string | null; conten
 
   const user = await getSessionUser();
   if (!user) return { ok: false, error: SIGN_IN };
+
+  // Per member, before anything is signed; a refused or denied try still
+  // counts. Fails closed like the timeline uploads: no counter, no URL.
+  const limit = await checkLimitStrict("photoUpload", user.id);
+  if (limit.unavailable) return { ok: false, error: PAUSED };
+  if (!limit.success) return { ok: false, error: TOO_MANY };
 
   const file = `${randomUUID()}.${EXT[contentType]}`;
   const path = personId ? `${personId}/${file}` : file;

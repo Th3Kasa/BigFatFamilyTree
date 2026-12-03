@@ -8,6 +8,7 @@ let _limiters: {
   auth: Ratelimit;
   extraction: Ratelimit;
   upload: Ratelimit;
+  photoUpload: Ratelimit;
   uploadBudget: Ratelimit;
   uploadBudgetFamily: Ratelimit;
   generic: Ratelimit;
@@ -38,6 +39,14 @@ function getLimiters() {
       redis,
       limiter: Ratelimit.slidingWindow(20, "1 h"),
       prefix: "rl:upload",
+    }),
+    // Profile photos (lib/storage/upload-actions.ts startPhotoUpload), per
+    // member: one token per signed upload URL, each at most 5 MB. Its own
+    // counter, so setting avatars across the tree doesn't eat timeline uploads.
+    photoUpload: new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(60, "1 h"),
+      prefix: "rl:photo-upload",
     }),
     // Photo bytes per 24 hours, in UPLOAD_BUDGET_UNIT tokens, taken atomically
     // before any upload starts and never given back for a discarded upload.
@@ -85,8 +94,9 @@ export type LimiterKey = keyof ReturnType<typeof getLimiters>;
 
 // Fails open: if Upstash is unreachable (outage, or a free-tier database
 // deleted for inactivity) the request is allowed and the error logged, rather
-// than taking down every route that is rate limited. Supabase Auth applies its
-// own sign-in rate limits, so auth stays protected meanwhile.
+// than taking down every route that is rate limited. Credential endpoints use
+// the fail-closed checkLimitStrict() below instead (middleware.ts; Better
+// Auth's own limiter is off), so sign-in stays protected meanwhile.
 export async function checkLimit(key: LimiterKey, identifier: string) {
   try {
     const { success, limit, remaining, reset } = await getLimiters()[key].limit(identifier);
