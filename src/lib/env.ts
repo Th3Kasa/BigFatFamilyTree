@@ -15,9 +15,10 @@ const strongSecret = z.string().min(32, { message: "must be at least 32 characte
 
 export const envSchema = z.object({
   // ── database (Neon) ──────────────────────────────────────────────────────
-  // Pooled, login role app_login (LOGIN NOINHERIT, member of app_user only).
-  // Every query runs inside lib/db/client.ts withUser()/withAnon(), which
-  // switches to app_user for that one transaction; outside it nothing works.
+  // Pooled, login role app_login (LOGIN NOINHERIT, member of the NOLOGIN roles
+  // authenticated and anon only). Every query runs inside lib/db/client.ts
+  // withUser()/withAnon(), which sets role authenticated (or anon) for that one
+  // transaction; outside it the login role can read nothing.
   DATABASE_URL: postgresUrl,
   // Pooled, role app_service (BYPASSRLS; replaces Supabase's service_role).
   // Read only by lib/db/service.ts (server-only).
