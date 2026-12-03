@@ -5,6 +5,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
+import { after } from "next/server";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { eq } from "drizzle-orm";
 import { env } from "@/lib/env";
@@ -105,6 +106,34 @@ export async function passwordSignInAllowed(userId: string): Promise<boolean> {
   } catch (e) {
     console.error("[auth] could not read the account kind:", e instanceof Error ? e.message : e);
     return false;
+  }
+}
+
+// ── account emails, sent after the response ──────────────────────────────────
+
+/** An error message with anything shaped like an email address taken out. */
+export function withoutAddresses(message: string): string {
+  return message.replace(/[^\s@"'<>(),;:]+@[^\s@"'<>(),;:]+/g, "[address]");
+}
+
+/**
+ * Run the lookup + send of a sign-in link or reset email AFTER the response is
+ * sent (Next's after()), so the reply takes the same time whether or not the
+ * address has an account. A failure is logged without the address. Outside a
+ * Next request (scripts) the task simply runs in the background.
+ */
+export function deferAuthEmail(kind: "reset-password" | "magic-link", task: () => Promise<void>): void {
+  const run = async () => {
+    try {
+      await task();
+    } catch (err) {
+      console.error(`[auth] ${kind} email failed:`, withoutAddresses(err instanceof Error ? err.message : "unknown error"));
+    }
+  };
+  try {
+    after(run);
+  } catch {
+    void run();
   }
 }
 
@@ -210,11 +239,14 @@ function createAuth() {
         verify: verifyStoredPassword,
       },
       async sendResetPassword({ user: target, url }) {
-        // Placeholder addresses can't receive mail, and a PIN account's password
-        // must never be replaced by an email one: no email (the reply is the same).
-        if (isPlaceholderEmail(target.email)) return;
-        if (!(await passwordSignInAllowed(target.id))) return;
-        await sendAuthEmail(target.email, "reset-password", url);
+        // After the response: the reply never waits on this lookup or on Resend.
+        deferAuthEmail("reset-password", async () => {
+          // Placeholder addresses can't receive mail, and a PIN account's password
+          // must never be replaced by an email one: no email (the reply is the same).
+          if (isPlaceholderEmail(target.email)) return;
+          if (!(await passwordSignInAllowed(target.id))) return;
+          await sendAuthEmail(target.email, "reset-password", url);
+        });
       },
     },
     session: {
@@ -307,13 +339,16 @@ function createAuth() {
         disableSignUp: true,
         storeToken: "hashed",
         async sendMagicLink({ email, url }, ctx) {
-          // Only existing accounts with a real address get a link; the reply is
-          // the same either way, so the form never reveals who has an account.
-          if (isPlaceholderEmail(email)) return;
-          const internal = ctx?.context.internalAdapter ?? (await getAuth().$context).internalAdapter;
-          const found = await internal.findUserByEmail(email.toLowerCase());
-          if (!found) return;
-          await sendAuthEmail(found.user.email, "magic-link", url);
+          // Only existing accounts with a real address get a link. The lookup
+          // and the send run after the response, so the reply is the same, in
+          // content and in time, whether or not the address has an account.
+          deferAuthEmail("magic-link", async () => {
+            if (isPlaceholderEmail(email)) return;
+            const internal = ctx?.context.internalAdapter ?? (await getAuth().$context).internalAdapter;
+            const found = await internal.findUserByEmail(email.toLowerCase());
+            if (!found) return;
+            await sendAuthEmail(found.user.email, "magic-link", url);
+          });
         },
       }),
       // Must be last: lets server actions that call auth.api set the session cookie.
