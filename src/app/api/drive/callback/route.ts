@@ -4,6 +4,7 @@ import { getSessionUser } from "@/lib/auth/session";
 import { memberRead } from "@/lib/data/read";
 import { completeConnection, DriveError } from "@/lib/drive/client";
 import { BadKeyError } from "@/lib/drive/crypto";
+import { driveCallbackUrl } from "@/lib/drive/redirect";
 import { getViewer } from "@/lib/timeline/viewer";
 import { errorMessage } from "@/lib/db/errors";
 
@@ -32,7 +33,7 @@ export async function GET(request: NextRequest) {
   if (!viewer?.isAdmin) return back("forbidden");
 
   try {
-    await completeConnection(code, new URL("/api/drive/callback", request.url).toString(), viewer.userId);
+    await completeConnection(code, driveCallbackUrl(), viewer.userId);
     return back("connected");
   } catch (e) {
     console.error("[drive] connect failed:", errorMessage(e));
