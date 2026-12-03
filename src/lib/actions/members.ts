@@ -2,9 +2,14 @@
 
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { getLang, type Lang } from "@/lib/lang/server";
 import { checkLimit } from "@/lib/ratelimit";
-import { getAdminContext, getSignedInUserId, getSuperAdminContext, type AdminContext } from "@/lib/members/auth";
+import { withUser } from "@/lib/db/client";
+import { errorMessage } from "@/lib/db/errors";
+import { memberDbFor, type MemberDb } from "@/lib/db/member";
+import { linkRequests, people, profiles, relativeSuggestions } from "@/lib/db/schema";
+import { getAdminContext, getSignedInUserId, getSuperAdminContext } from "@/lib/members/auth";
 import { canBecomeAdmin, deleteAccount, inviteAccount, inviteRedirectUrl, NEEDS_EMAIL_FOR_ADMIN } from "@/lib/members/account-admin";
 import {
   canActOn,
@@ -50,6 +55,12 @@ function refresh() {
   revalidatePath("/");
 }
 
+// Every statement below runs as the calling member (memberDbFor(ctx.userId), the
+// id from the verified session): RLS and the profiles/link_requests guards apply
+// to them exactly as they did with the old cookie-session client, one
+// transaction per statement. A failed read gives no row, as `.maybeSingle()`
+// did; writes report the Postgres error (code/hint) the old client returned.
+
 type LinkRequestRow = {
   id: string;
   profile_id: string;
@@ -59,16 +70,24 @@ type LinkRequestRow = {
 };
 
 async function loadPendingRequest(
-  ctx: AdminContext,
+  db: MemberDb,
   requestId: string,
   t: Translate,
 ): Promise<{ ok: true; request: LinkRequestRow } | { ok: false; error: string }> {
-  const { data } = await ctx.supabase
-    .from("link_requests")
-    .select("id, profile_id, person_id, parents_note, status")
-    .eq("id", requestId)
-    .maybeSingle();
-  const request = data as LinkRequestRow | null;
+  const { data } = await db.run((tx) =>
+    tx
+      .select({
+        id: linkRequests.id,
+        profile_id: linkRequests.profile_id,
+        person_id: linkRequests.person_id,
+        parents_note: linkRequests.parents_note,
+        status: linkRequests.status,
+      })
+      .from(linkRequests)
+      .where(eq(linkRequests.id, requestId))
+      .limit(1),
+  );
+  const request: LinkRequestRow | null = data?.[0] ?? null;
   if (!request) return fail(t("That request no longer exists.", "هذا الطلب لم يعد موجودًا."));
   if (!canTransitionRequest("admin", request.status, "approved")) {
     return fail(
@@ -84,30 +103,32 @@ async function loadPendingRequest(
  * constraint on profiles.person_id back it up.
  */
 async function linkProfile(
-  ctx: AdminContext,
+  db: MemberDb,
+  userId: string,
   profileId: string,
   personId: string,
   t: Translate,
 ): Promise<MemberActionResult> {
-  const { supabase, userId } = ctx;
+  const { data: person } = await db.run((tx) =>
+    tx
+      .select({ id: people.id })
+      .from(people)
+      .where(and(eq(people.id, personId), isNull(people.deleted_at)))
+      .limit(1),
+  );
+  if (!person?.[0]) return fail(t("That person is no longer in the tree.", "هذا الشخص لم يعد في الشجرة."));
 
-  const { data: person } = await supabase
-    .from("people")
-    .select("id")
-    .eq("id", personId)
-    .is("deleted_at", null)
-    .maybeSingle();
-  if (!person) return fail(t("That person is no longer in the tree.", "هذا الشخص لم يعد في الشجرة."));
-
-  const { data: other } = await supabase
-    .from("profiles")
-    .select("id, full_name, email")
-    .eq("person_id", personId)
-    .neq("id", profileId)
-    .maybeSingle();
+  // profiles.person_id is unique, so there is at most one other account.
+  const { data: others } = await db.run((tx) =>
+    tx
+      .select({ id: profiles.id, full_name: profiles.full_name, email: profiles.email })
+      .from(profiles)
+      .where(and(eq(profiles.person_id, personId), ne(profiles.id, profileId)))
+      .limit(1),
+  );
+  const other = others?.[0];
   if (other) {
-    const who = (other as { full_name: string | null; email: string | null }).full_name ??
-      (other as { email: string | null }).email ?? t("another member", "عضو آخر");
+    const who = other.full_name ?? other.email ?? t("another member", "عضو آخر");
     return fail(
       t(
         `That person is already linked to ${who}. Unlink them first.`,
@@ -117,18 +138,19 @@ async function linkProfile(
   }
 
   // Linking someone to a person also lets them in (if an admin hasn't already).
-  const { data: current } = await supabase
-    .from("profiles")
-    .select("approved_at")
-    .eq("id", profileId)
-    .maybeSingle();
-  const newlyApproved = !!current && (current as { approved_at: string | null }).approved_at === null;
+  const { data: currentRows } = await db.run((tx) =>
+    tx.select({ approved_at: profiles.approved_at }).from(profiles).where(eq(profiles.id, profileId)).limit(1),
+  );
+  const current = currentRows?.[0];
+  const newlyApproved = !!current && current.approved_at === null;
 
-  const { data: updated, error } = await supabase
-    .from("profiles")
-    .update(newlyApproved ? { person_id: personId, approved_at: new Date().toISOString() } : { person_id: personId })
-    .eq("id", profileId)
-    .select("id");
+  const { data: updated, error } = await db.run((tx) =>
+    tx
+      .update(profiles)
+      .set(newlyApproved ? { person_id: personId, approved_at: new Date().toISOString() } : { person_id: personId })
+      .where(eq(profiles.id, profileId))
+      .returning({ id: profiles.id }),
+  );
   if (error) {
     if (error.code === "23505") {
       return fail(
@@ -141,11 +163,12 @@ async function linkProfile(
     return fail(t("That member no longer exists.", "هذا العضو لم يعد موجودًا."));
   }
 
-  await supabase
-    .from("link_requests")
-    .update({ status: "approved", person_id: personId, reviewed_by: userId })
-    .eq("profile_id", profileId)
-    .eq("status", "pending");
+  await db.run((tx) =>
+    tx
+      .update(linkRequests)
+      .set({ status: "approved", person_id: personId, reviewed_by: userId })
+      .where(and(eq(linkRequests.profile_id, profileId), eq(linkRequests.status, "pending"))),
+  );
 
   if (newlyApproved) {
     const lang = await getLang();
@@ -175,17 +198,20 @@ export async function searchClaimCandidatesAction(
     return fail(t("Slow down a moment and try again.", "تمهّل قليلًا ثم حاول مرة أخرى."));
   }
 
-  const { data: profile } = await ctx.supabase
-    .from("profiles")
-    .select("date_of_birth")
-    .eq("id", ctx.userId)
-    .maybeSingle();
+  const db = memberDbFor(ctx.userId);
+  const { data: profile } = await db.run((tx) =>
+    tx.select({ date_of_birth: profiles.date_of_birth }).from(profiles).where(eq(profiles.id, ctx.userId)).limit(1),
+  );
 
   try {
-    const results = await searchClaimCandidates(ctx.supabase, {
-      query: parsed.data.query,
-      dob: (profile as { date_of_birth: string | null } | null)?.date_of_birth ?? null,
-    });
+    // Its own transaction: the daily search counter the function bumps commits
+    // with the results, as the old one-request RPC did.
+    const results = await withUser(ctx.userId, (tx) =>
+      searchClaimCandidates(tx, {
+        query: parsed.data.query,
+        dob: profile?.[0]?.date_of_birth ?? null,
+      }),
+    );
     return { ok: true, data: results };
   } catch (e) {
     if (e instanceof ClaimSearchLimitError) {
@@ -196,7 +222,9 @@ export async function searchClaimCandidatesAction(
         ),
       );
     }
-    throw e;
+    // The old client never threw: a failed search simply found no one.
+    console.error("[members] claim search failed:", errorMessage(e));
+    return { ok: true, data: [] };
   }
 }
 
@@ -210,19 +238,18 @@ export async function submitLinkRequest(input: SubmitLinkRequestInput): Promise<
 
   const ctx = await getSignedInUserId();
   if (!ctx) return fail(t("Please sign in again.", "يرجى تسجيل الدخول مرة أخرى."));
-  const { supabase, userId } = ctx;
+  const { userId } = ctx;
+  const db = memberDbFor(userId);
 
   const limit = await checkLimit("generic", `members-request:${userId}`);
   if (!limit.success) {
     return fail(t("Slow down a moment and try again.", "تمهّل قليلًا ثم حاول مرة أخرى."));
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("person_id")
-    .eq("id", userId)
-    .maybeSingle();
-  if ((profile as { person_id: string | null } | null)?.person_id) {
+  const { data: profile } = await db.run((tx) =>
+    tx.select({ person_id: profiles.person_id }).from(profiles).where(eq(profiles.id, userId)).limit(1),
+  );
+  if (profile?.[0]?.person_id) {
     return fail(t("You're already linked to the family tree.", "حسابك مرتبط بالفعل بشجرة العائلة."));
   }
 
@@ -239,8 +266,10 @@ export async function submitLinkRequest(input: SubmitLinkRequestInput): Promise<
   if (personId) {
     // An account waiting for access cannot read `people`, so existence is checked
     // by the foreign key on insert (23503) instead of a lookup.
-    const { data: claimedData } = await supabase.rpc("claimed_person_ids");
-    if (((claimedData as string[] | null) ?? []).includes(personId)) {
+    const { data: claimedData } = await db.run((tx) =>
+      tx.execute<{ id: string }>(sql`select c as id from public.claimed_person_ids() as c`),
+    );
+    if ((claimedData?.rows ?? []).some((r) => r.id === personId)) {
       return fail(
         t(
           "Someone has already claimed that person. Pick another, or ask an admin.",
@@ -250,12 +279,14 @@ export async function submitLinkRequest(input: SubmitLinkRequestInput): Promise<
     }
   }
 
-  const { error } = await supabase.from("link_requests").insert({
-    profile_id: userId,
-    person_id: personId,
-    parents_note: note,
-    status: "pending",
-  });
+  const { error } = await db.run((tx) =>
+    tx.insert(linkRequests).values({
+      profile_id: userId,
+      person_id: personId,
+      parents_note: note,
+      status: "pending",
+    }),
+  );
   if (error) {
     if (error.code === "23503") {
       return fail(t("That person is no longer in the tree.", "هذا الشخص لم يعد في الشجرة."));
@@ -282,12 +313,13 @@ export async function cancelMyLinkRequest(): Promise<MemberActionResult> {
   const ctx = await getSignedInUserId();
   if (!ctx) return fail(t("Please sign in again.", "يرجى تسجيل الدخول مرة أخرى."));
 
-  const { data, error } = await ctx.supabase
-    .from("link_requests")
-    .update({ status: "cancelled" })
-    .eq("profile_id", ctx.userId)
-    .eq("status", "pending")
-    .select("id");
+  const { data, error } = await memberDbFor(ctx.userId).run((tx) =>
+    tx
+      .update(linkRequests)
+      .set({ status: "cancelled" })
+      .where(and(eq(linkRequests.profile_id, ctx.userId), eq(linkRequests.status, "pending")))
+      .returning({ id: linkRequests.id }),
+  );
   if (error) {
     return fail(t("Couldn't cancel your request. Please try again.", "تعذّر إلغاء طلبك. حاول مرة أخرى."));
   }
@@ -319,7 +351,8 @@ export async function approveLinkRequest(input: { requestId: string }): Promise<
   const parsed = requestIdSchema.safeParse(input);
   if (!parsed.success) return BAD_INPUT(t);
 
-  const loaded = await loadPendingRequest(ctx, parsed.data.requestId, t);
+  const db = memberDbFor(ctx.userId);
+  const loaded = await loadPendingRequest(db, parsed.data.requestId, t);
   if (!loaded.ok) return loaded;
   if (!loaded.request.person_id) {
     return fail(
@@ -329,7 +362,7 @@ export async function approveLinkRequest(input: { requestId: string }): Promise<
       ),
     );
   }
-  const result = await linkProfile(ctx, loaded.request.profile_id, loaded.request.person_id, t);
+  const result = await linkProfile(db, ctx.userId, loaded.request.profile_id, loaded.request.person_id, t);
   return result.ok ? { ok: true, message: t("Linked.", "تم الربط.") } : result;
 }
 
@@ -343,9 +376,10 @@ export async function linkRequestToPerson(
   const parsed = linkRequestToPersonSchema.safeParse(input);
   if (!parsed.success) return BAD_INPUT(t);
 
-  const loaded = await loadPendingRequest(ctx, parsed.data.requestId, t);
+  const db = memberDbFor(ctx.userId);
+  const loaded = await loadPendingRequest(db, parsed.data.requestId, t);
   if (!loaded.ok) return loaded;
-  const result = await linkProfile(ctx, loaded.request.profile_id, parsed.data.personId, t);
+  const result = await linkProfile(db, ctx.userId, loaded.request.profile_id, parsed.data.personId, t);
   return result.ok ? { ok: true, message: t("Linked.", "تم الربط.") } : result;
 }
 
@@ -356,12 +390,13 @@ export async function declineLinkRequest(input: { requestId: string }): Promise<
   const parsed = requestIdSchema.safeParse(input);
   if (!parsed.success) return BAD_INPUT(t);
 
-  const { data, error } = await ctx.supabase
-    .from("link_requests")
-    .update({ status: "declined", reviewed_by: ctx.userId })
-    .eq("id", parsed.data.requestId)
-    .eq("status", "pending")
-    .select("id");
+  const { data, error } = await memberDbFor(ctx.userId).run((tx) =>
+    tx
+      .update(linkRequests)
+      .set({ status: "declined", reviewed_by: ctx.userId })
+      .where(and(eq(linkRequests.id, parsed.data.requestId), eq(linkRequests.status, "pending")))
+      .returning({ id: linkRequests.id }),
+  );
   if (error) return fail(t("Couldn't decline. Please try again.", "تعذّر الرفض. حاول مرة أخرى."));
   if (!data || data.length === 0) {
     return fail(t("Someone already handled this request.", "تمت معالجة هذا الطلب بالفعل."));
@@ -378,22 +413,26 @@ export async function addToTreeAndLink(input: { requestId: string }): Promise<Me
   const parsed = requestIdSchema.safeParse(input);
   if (!parsed.success) return BAD_INPUT(t);
 
-  const loaded = await loadPendingRequest(ctx, parsed.data.requestId, t);
+  const db = memberDbFor(ctx.userId);
+  const loaded = await loadPendingRequest(db, parsed.data.requestId, t);
   if (!loaded.ok) return loaded;
   const { request } = loaded;
 
-  const { data: profile } = await ctx.supabase
-    .from("profiles")
-    .select("id, full_name, display_name, email, date_of_birth, person_id")
-    .eq("id", request.profile_id)
-    .maybeSingle();
-  const p = profile as {
-    full_name: string | null;
-    display_name: string | null;
-    email: string | null;
-    date_of_birth: string | null;
-    person_id: string | null;
-  } | null;
+  const { data: profile } = await db.run((tx) =>
+    tx
+      .select({
+        id: profiles.id,
+        full_name: profiles.full_name,
+        display_name: profiles.display_name,
+        email: profiles.email,
+        date_of_birth: profiles.date_of_birth,
+        person_id: profiles.person_id,
+      })
+      .from(profiles)
+      .where(eq(profiles.id, request.profile_id))
+      .limit(1),
+  );
+  const p = profile?.[0] ?? null;
   if (!p) return fail(t("That member no longer exists.", "هذا العضو لم يعد موجودًا."));
   if (p.person_id) {
     return fail(t("That member is already linked.", "هذا العضو مرتبط بالفعل."));
@@ -432,7 +471,7 @@ export async function addToTreeAndLink(input: { requestId: string }): Promise<Me
     return fail(created?.error ?? t("Couldn't add them to the tree.", "تعذّرت إضافته إلى الشجرة."));
   }
 
-  const linked = await linkProfile(ctx, request.profile_id, created.personId, t);
+  const linked = await linkProfile(db, ctx.userId, request.profile_id, created.personId, t);
   if (!linked.ok) {
     return fail(
       t(
@@ -453,7 +492,7 @@ export async function linkMemberToPerson(
   if (!ctx) return FORBIDDEN(t);
   const parsed = linkProfileSchema.safeParse(input);
   if (!parsed.success) return BAD_INPUT(t);
-  const result = await linkProfile(ctx, parsed.data.profileId, parsed.data.personId, t);
+  const result = await linkProfile(memberDbFor(ctx.userId), ctx.userId, parsed.data.profileId, parsed.data.personId, t);
   return result.ok ? { ok: true, message: t("Link saved.", "تم حفظ الارتباط.") } : result;
 }
 
@@ -464,11 +503,13 @@ export async function unlinkMember(input: { profileId: string }): Promise<Member
   const parsed = unlinkProfileSchema.safeParse(input);
   if (!parsed.success) return BAD_INPUT(t);
 
-  const { data, error } = await ctx.supabase
-    .from("profiles")
-    .update({ person_id: null })
-    .eq("id", parsed.data.profileId)
-    .select("id");
+  const { data, error } = await memberDbFor(ctx.userId).run((tx) =>
+    tx
+      .update(profiles)
+      .set({ person_id: null })
+      .where(eq(profiles.id, parsed.data.profileId))
+      .returning({ id: profiles.id }),
+  );
   if (error || !data || data.length === 0) {
     return fail(t("Couldn't unlink. Please try again.", "تعذّر فصل الارتباط. حاول مرة أخرى."));
   }
@@ -489,11 +530,20 @@ export async function changeMemberRole(
 
   // Normal admins can switch Viewer / Editor / Super editor; anything to or from
   // Admin is the owner's call (the database guard enforces the same rule).
-  const { data: target } = await ctx.supabase
-    .from("profiles")
-    .select("id, role, is_super_admin, is_super_editor")
-    .eq("id", profileId)
-    .maybeSingle();
+  const db = memberDbFor(ctx.userId);
+  const { data: targetRows } = await db.run((tx) =>
+    tx
+      .select({
+        id: profiles.id,
+        role: profiles.role,
+        is_super_admin: profiles.is_super_admin,
+        is_super_editor: profiles.is_super_editor,
+      })
+      .from(profiles)
+      .where(eq(profiles.id, profileId))
+      .limit(1),
+  );
+  const target = targetRows?.[0];
   if (!target) return fail(t("That member no longer exists.", "هذا العضو لم يعد موجودًا."));
   const verdict = canActOn(
     ctx.isSuperAdmin ? "super_admin" : "admin",
@@ -524,11 +574,9 @@ export async function changeMemberRole(
 
   // No read-then-write pre-check: the profiles_guard trigger decides, under an
   // advisory lock, so two admins demoting each other at once can't both win.
-  const { data, error } = await ctx.supabase
-    .from("profiles")
-    .update(next)
-    .eq("id", profileId)
-    .select("id");
+  const { data, error } = await db.run((tx) =>
+    tx.update(profiles).set(next).where(eq(profiles.id, profileId)).returning({ id: profiles.id }),
+  );
   if (isLastAdminError(error)) {
     return fail(
       t(
@@ -561,7 +609,7 @@ export type InviteMemberResult =
   | { ok: true; message: string; profileId: string }
   | { ok: false; error: string; existingProfileId?: string | null };
 
-/** Add a member by email: sends Supabase's invite, then sets role, approval and link. */
+/** Add a member by email: creates the account with its role, approval and link, then emails a set-password link. */
 export async function inviteMember(input: InviteMemberInput): Promise<InviteMemberResult> {
   const t = translator(await getLang());
   const ctx = await getSuperAdminContext();
@@ -585,15 +633,20 @@ export async function inviteMember(input: InviteMemberInput): Promise<InviteMemb
 
   const d = parsed.data;
   if (d.personId) {
-    const { data: person } = await ctx.supabase
-      .from("people")
-      .select("id")
-      .eq("id", d.personId)
-      .is("deleted_at", null)
-      .maybeSingle();
-    if (!person) return fail(t("That person is no longer in the tree.", "هذا الشخص لم يعد في الشجرة."));
-    const { data: owner } = await ctx.supabase.from("profiles").select("id").eq("person_id", d.personId).maybeSingle();
-    if (owner) {
+    const personId = d.personId;
+    const db = memberDbFor(ctx.userId);
+    const { data: person } = await db.run((tx) =>
+      tx
+        .select({ id: people.id })
+        .from(people)
+        .where(and(eq(people.id, personId), isNull(people.deleted_at)))
+        .limit(1),
+    );
+    if (!person?.[0]) return fail(t("That person is no longer in the tree.", "هذا الشخص لم يعد في الشجرة."));
+    const { data: owner } = await db.run((tx) =>
+      tx.select({ id: profiles.id }).from(profiles).where(eq(profiles.person_id, personId)).limit(1),
+    );
+    if (owner?.[0]) {
       return fail(
         t("That person is already linked to an account.", "هذا الشخص مرتبط بحساب بالفعل."),
       );
@@ -651,11 +704,22 @@ export async function deleteMember(input: { profileId: string; confirmName: stri
   const parsed = deleteMemberSchema.safeParse(input);
   if (!parsed.success) return BAD_INPUT(t);
 
-  const { data: target } = await ctx.supabase
-    .from("profiles")
-    .select("id, role, is_super_admin, full_name, display_name, email, person_id")
-    .eq("id", parsed.data.profileId)
-    .maybeSingle();
+  const { data: targetRows } = await memberDbFor(ctx.userId).run((tx) =>
+    tx
+      .select({
+        id: profiles.id,
+        role: profiles.role,
+        is_super_admin: profiles.is_super_admin,
+        full_name: profiles.full_name,
+        display_name: profiles.display_name,
+        email: profiles.email,
+        person_id: profiles.person_id,
+      })
+      .from(profiles)
+      .where(eq(profiles.id, parsed.data.profileId))
+      .limit(1),
+  );
+  const target = targetRows?.[0];
   if (!target) return fail(t("That member no longer exists.", "هذا العضو لم يعد موجودًا."));
 
   const verdict = canActOn(
@@ -698,12 +762,13 @@ export async function letInMember(input: { profileId: string }): Promise<MemberA
   const parsed = unlinkProfileSchema.safeParse(input);
   if (!parsed.success) return BAD_INPUT(t);
 
-  const { data, error } = await ctx.supabase
-    .from("profiles")
-    .update({ approved_at: new Date().toISOString() })
-    .eq("id", parsed.data.profileId)
-    .is("approved_at", null)
-    .select("id");
+  const { data, error } = await memberDbFor(ctx.userId).run((tx) =>
+    tx
+      .update(profiles)
+      .set({ approved_at: new Date().toISOString() })
+      .where(and(eq(profiles.id, parsed.data.profileId), isNull(profiles.approved_at)))
+      .returning({ id: profiles.id }),
+  );
   if (error) return fail(t("Couldn't let them in. Please try again.", "تعذّر السماح لهم بالدخول. حاول مرة أخرى."));
   if (!data || data.length === 0) {
     return fail(t("That member was already let in.", "تم السماح لهذا العضو بالدخول بالفعل."));
@@ -722,13 +787,13 @@ export async function removeMemberAccess(input: { profileId: string }): Promise<
   const parsed = unlinkProfileSchema.safeParse(input);
   if (!parsed.success) return BAD_INPUT(t);
 
-  const { data: target } = await ctx.supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", parsed.data.profileId)
-    .maybeSingle();
+  const db = memberDbFor(ctx.userId);
+  const { data: targetRows } = await db.run((tx) =>
+    tx.select({ role: profiles.role }).from(profiles).where(eq(profiles.id, parsed.data.profileId)).limit(1),
+  );
+  const target = targetRows?.[0];
   if (!target) return fail(t("That member no longer exists.", "هذا العضو لم يعد موجودًا."));
-  if (!canRemoveAccess((target as { role: MemberRole }).role)) {
+  if (!canRemoveAccess(target.role as MemberRole)) {
     return fail(
       t(
         "Admins always have access. Change their role first.",
@@ -737,11 +802,13 @@ export async function removeMemberAccess(input: { profileId: string }): Promise<
     );
   }
 
-  const { data, error } = await ctx.supabase
-    .from("profiles")
-    .update({ approved_at: null, person_id: null })
-    .eq("id", parsed.data.profileId)
-    .select("id");
+  const { data, error } = await db.run((tx) =>
+    tx
+      .update(profiles)
+      .set({ approved_at: null, person_id: null })
+      .where(eq(profiles.id, parsed.data.profileId))
+      .returning({ id: profiles.id }),
+  );
   if (error || !data || data.length === 0) {
     return fail(t("Couldn't remove access. Please try again.", "تعذّرت إزالة الوصول. حاول مرة أخرى."));
   }
@@ -774,9 +841,9 @@ export async function suggestRelative(input: SuggestRelativeInput): Promise<Memb
   }
 
   const { name, relation, note } = parsed.data;
-  const { error } = await ctx.supabase
-    .from("relative_suggestions")
-    .insert({ suggested_by: ctx.userId, name, relation, note, status: "pending" });
+  const { error } = await memberDbFor(ctx.userId).run((tx) =>
+    tx.insert(relativeSuggestions).values({ suggested_by: ctx.userId, name, relation, note, status: "pending" }),
+  );
   if (error) {
     if (error.hint === "suggestion_limit") {
       return fail(
@@ -805,12 +872,14 @@ export async function resolveSuggestion(
   if (!parsed.success || (input.outcome !== "already_in_tree" && input.outcome !== "dismissed")) {
     return BAD_INPUT(t);
   }
-  const { data, error } = await ctx.supabase
-    .from("relative_suggestions")
-    .update({ status: input.outcome })
-    .eq("id", parsed.data.suggestionId)
-    .eq("status", "pending")
-    .select("id");
+  const outcome = input.outcome;
+  const { data, error } = await memberDbFor(ctx.userId).run((tx) =>
+    tx
+      .update(relativeSuggestions)
+      .set({ status: outcome })
+      .where(and(eq(relativeSuggestions.id, parsed.data.suggestionId), eq(relativeSuggestions.status, "pending")))
+      .returning({ id: relativeSuggestions.id }),
+  );
   if (error) return fail(t("Couldn't save that. Please try again.", "تعذّر الحفظ. حاول مرة أخرى."));
   if (!data || data.length === 0) {
     return fail(t("Someone already handled this suggestion.", "تمت معالجة هذا الاقتراح بالفعل."));
@@ -828,7 +897,7 @@ export async function dismissProfileChecklist(): Promise<MemberActionResult> {
   const t = translator(await getLang());
   const ctx = await getSignedInUserId();
   if (!ctx) return fail(t("Please sign in again.", "يرجى تسجيل الدخول مرة أخرى."));
-  const { error } = await ctx.supabase.rpc("dismiss_checklist");
+  const { error } = await memberDbFor(ctx.userId).run((tx) => tx.execute(sql`select public.dismiss_checklist()`));
   if (error) return fail(t("Couldn't hide that. Please try again.", "تعذّر الإخفاء. حاول مرة أخرى."));
   revalidatePath("/");
   return { ok: true };
@@ -885,15 +954,18 @@ export async function addFamilyMember(
   const d = parsed.data;
 
   // Sanity-check the parents so the tree never shows a "mother" who is a man.
+  const db = memberDbFor(ctx.userId);
   for (const [role, id] of [["father", d.father_id], ["mother", d.mother_id]] as const) {
     if (!id) continue;
-    const { data: parent } = await ctx.supabase
-      .from("people")
-      .select("gender")
-      .eq("id", id)
-      .is("deleted_at", null)
-      .maybeSingle();
-    const g = (parent as { gender: string } | null)?.gender;
+    const { data: parentRows } = await db.run((tx) =>
+      tx
+        .select({ gender: people.gender })
+        .from(people)
+        .where(and(eq(people.id, id), isNull(people.deleted_at)))
+        .limit(1),
+    );
+    const parent = parentRows?.[0];
+    const g = parent?.gender;
     if (!parent) {
       return {
         ok: false,
@@ -934,11 +1006,13 @@ export async function addFamilyMember(
   // Added from a suggested relative: mark that suggestion as handled.
   const suggestionId = text("suggestion_id");
   if (suggestionId && /^[0-9a-f-]{36}$/i.test(suggestionId)) {
-    await ctx.supabase
-      .from("relative_suggestions")
-      .update({ status: "added", person_id: created.personId })
-      .eq("id", suggestionId)
-      .eq("status", "pending");
+    const personId = created.personId;
+    await db.run((tx) =>
+      tx
+        .update(relativeSuggestions)
+        .set({ status: "added", person_id: personId })
+        .where(and(eq(relativeSuggestions.id, suggestionId), eq(relativeSuggestions.status, "pending"))),
+    );
   }
   refresh();
   return {

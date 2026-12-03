@@ -24,8 +24,14 @@ export type MemberDb = {
 export async function memberDb(): Promise<MemberDb> {
   const user = await getSessionUser();
   const userId = user?.id ?? null;
-  return {
-    userId,
-    run: (fn) => attempt(() => (userId ? withUser(userId, fn) : withAnon(fn))),
-  };
+  return userId ? memberDbFor(userId) : { userId, run: (fn) => attempt(() => withAnon(fn)) };
+}
+
+/**
+ * memberDb() for a caller whose id the action has already taken from the
+ * verified session (getAdminContext(), getSignedInUserId()), so the role check
+ * and the statements are about the same member. Never pass an id from input.
+ */
+export function memberDbFor(userId: string): MemberDb {
+  return { userId, run: (fn) => attempt(() => withUser(userId, fn)) };
 }
