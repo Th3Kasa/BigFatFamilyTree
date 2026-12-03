@@ -12,6 +12,8 @@ const state = {
   startedAt: new Date(),
   allowed: true,
   limited: false,
+  upstashDown: false,
+  limitCalls: [] as string[],
   audits: [] as unknown[],
 };
 
@@ -23,7 +25,14 @@ vi.mock("@/lib/db/service", async () => {
   const { fakeTx } = await import("@/tests/stubs/fake-drizzle");
   return { withService: async (_a: string | null, fn: (tx: unknown) => Promise<unknown>) => fn(fakeTx(db)) };
 });
-vi.mock("@/lib/ratelimit", () => ({ checkLimit: async () => ({ success: !state.limited }) }));
+vi.mock("@/lib/ratelimit", () => ({
+  // Fail-closed limiter only: a fail-open checkLimit here would be a regression.
+  checkLimitStrict: async (key: string, id: string) => {
+    state.limitCalls.push(`${key}|${id}`);
+    if (state.upstashDown) return { success: false, unavailable: true, reset: 0, remaining: 0 };
+    return { success: !state.limited, unavailable: false, reset: 0, remaining: state.limited ? 0 : 5 };
+  },
+}));
 vi.mock("@/lib/auth/session", () => ({
   getCurrentSession: async () =>
     state.signedIn
@@ -50,6 +59,8 @@ beforeEach(() => {
   state.startedAt = new Date();
   state.allowed = true;
   state.limited = false;
+  state.upstashDown = false;
+  state.limitCalls.length = 0;
   state.audits.length = 0;
 });
 
@@ -81,9 +92,18 @@ describe("setMyPassword", () => {
     expect(await setMyPassword("a good long password")).toEqual({ ok: false, code: "stale_session" });
     state.startedAt = new Date();
     state.limited = true;
-    expect(await setMyPassword("a good long password")).toEqual({ ok: false, code: "busy" });
+    expect(await setMyPassword("a good long password")).toEqual({ ok: false, code: "too_many" });
     expect(db.account).toEqual([]);
     expect(db.session).toHaveLength(3);
+  });
+
+  it("fails closed when the rate limiter is unreachable: busy, nothing written", async () => {
+    state.upstashDown = true;
+    expect(await setMyPassword("a good long password")).toEqual({ ok: false, code: "busy" });
+    expect(state.limitCalls).toEqual([`generic|set-password:${U}`]);
+    expect(db.account).toEqual([]);
+    expect(db.session).toHaveLength(3);
+    expect(state.audits).toEqual([]);
   });
 });
 

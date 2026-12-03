@@ -3,7 +3,7 @@
 import { and, eq, ne } from "drizzle-orm";
 import { withService } from "@/lib/db/service";
 import { session } from "@/lib/db/schema";
-import { checkLimit } from "@/lib/ratelimit";
+import { checkLimitStrict } from "@/lib/ratelimit";
 import { getCurrentSession } from "@/lib/auth/session";
 import { passwordSignInAllowed } from "@/lib/auth/server";
 import { hashPassword } from "@/lib/auth/password";
@@ -31,7 +31,7 @@ export async function passwordPageRedirect(): Promise<string | null> {
 
 export type SetPasswordResult =
   | { ok: true }
-  | { ok: false; code: "not_signed_in" | "pin_account" | "stale_session" | "invalid" | "busy" | "failed" };
+  | { ok: false; code: "not_signed_in" | "pin_account" | "stale_session" | "invalid" | "too_many" | "busy" | "failed" };
 
 /**
  * Set the signed-in account's own password. Needs a session started within
@@ -46,8 +46,10 @@ export async function setMyPassword(password: unknown): Promise<SetPasswordResul
   if (!current) return { ok: false, code: "not_signed_in" };
   const { user, session: mine } = current;
 
-  const limit = await checkLimit("generic", `set-password:${user.id}`);
-  if (!limit.success) return { ok: false, code: "busy" };
+  // A credential write: fails closed like sign-in when Upstash is unreachable.
+  const limit = await checkLimitStrict("generic", `set-password:${user.id}`);
+  if (limit.unavailable) return { ok: false, code: "busy" };
+  if (!limit.success) return { ok: false, code: "too_many" };
 
   if (!(await passwordSignInAllowed(user.id))) return { ok: false, code: "pin_account" };
   if (!isFreshSignIn(mine.createdAt.toISOString(), Date.now(), SETUP_FRESH_SESSION_MS)) {

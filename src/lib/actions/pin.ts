@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getLang } from "@/lib/lang/server";
-import { checkLimit } from "@/lib/ratelimit";
+import { checkLimitStrict } from "@/lib/ratelimit";
 import { getAdminContext, getSuperAdminContext } from "@/lib/members/auth";
 import { writeAudit } from "@/lib/members/account-admin";
 import { callerOf, canActOn } from "@/lib/members/permissions";
@@ -25,7 +25,7 @@ import {
 import { forgetCurrentDevice, revokeDevices } from "@/lib/auth/pin-device-store";
 import { setUpOwnPin } from "@/lib/auth/pin-setup-session";
 import type { PinSetupInput } from "@/lib/auth/pin-setup";
-import type { ChangePinInput, PinJoinInput, PinSignInInput } from "@/lib/auth/pin-validation";
+import { pinMessage, type ChangePinInput, type PinJoinInput, type PinSignInInput } from "@/lib/auth/pin-validation";
 import type { MemberActionResult } from "@/lib/members/types";
 
 // Thin server-action wrappers. The real work (and every rule) lives in
@@ -80,8 +80,10 @@ export async function resetMemberPin(input: { profileId: string }): Promise<Memb
 
   const ctx = await getAdminContext();
   if (!ctx) return { ok: false, error: t("Only admins can do this.", "هذا الإجراء للمشرفين فقط.") };
-  const { success } = await checkLimit("generic", `reset-pin:${ctx.userId}`);
-  if (!success) return { ok: false, error: t("Too many requests. Please wait a moment.", "طلبات كثيرة. انتظر قليلًا.") };
+  // A credential write: fails closed like PIN sign-in when Upstash is unreachable.
+  const limit = await checkLimitStrict("generic", `reset-pin:${ctx.userId}`);
+  if (limit.unavailable) return { ok: false, error: pinMessage("busy", lang) };
+  if (!limit.success) return { ok: false, error: t("Too many requests. Please wait a moment.", "طلبات كثيرة. انتظر قليلًا.") };
 
   let target: Awaited<ReturnType<typeof readPinResetTarget>>;
   try {

@@ -102,6 +102,11 @@ export const limiters = new Proxy({} as ReturnType<typeof getLimiters>, {
 
 export type LimiterKey = keyof ReturnType<typeof getLimiters>;
 
+/** What a failed Upstash call may log: its message only, never the error object (request details, token). */
+function reason(err: unknown): string {
+  return err instanceof Error ? err.message : "unknown";
+}
+
 // Fails open: if Upstash is unreachable (outage, or a free-tier database
 // deleted for inactivity) the request is allowed and the error logged, rather
 // than taking down every route that is rate limited. Credential endpoints use
@@ -112,7 +117,7 @@ export async function checkLimit(key: LimiterKey, identifier: string) {
     const { success, limit, remaining, reset } = await getLimiters()[key].limit(identifier);
     return { success, limit, remaining, reset };
   } catch (err) {
-    console.error(`[ratelimit] "${key}" check failed; allowing request`, err);
+    console.error(`[ratelimit] "${key}" check failed; allowing request`, reason(err));
     return { success: true, limit: 0, remaining: 0, reset: 0 };
   }
 }
@@ -134,7 +139,7 @@ export async function checkLimitStrict(key: LimiterKey, identifier: string, rate
     }
     return { success, unavailable: false, reset, remaining };
   } catch (err) {
-    console.error(`[ratelimit] "${key}" unavailable; refusing`, err instanceof Error ? err.message : err);
+    console.error(`[ratelimit] "${key}" unavailable; refusing`, reason(err));
     return { success: false, unavailable: true, reset: 0, remaining: 0 };
   }
 }
@@ -148,7 +153,7 @@ export async function remainingStrict(
     const { remaining, reset } = await getLimiters()[key].getRemaining(identifier);
     return { remaining, reset, unavailable: false };
   } catch (err) {
-    console.error(`[ratelimit] "${key}" unavailable; refusing`, err instanceof Error ? err.message : err);
+    console.error(`[ratelimit] "${key}" unavailable; refusing`, reason(err));
     return { remaining: 0, reset: 0, unavailable: true };
   }
 }
@@ -158,7 +163,7 @@ export async function refundLimit(key: LimiterKey, identifier: string, rate: num
   try {
     await getLimiters()[key].limit(identifier, { rate: -rate });
   } catch (err) {
-    console.error(`[ratelimit] "${key}" refund failed`, err instanceof Error ? err.message : err);
+    console.error(`[ratelimit] "${key}" refund failed`, reason(err));
   }
 }
 
@@ -167,6 +172,6 @@ export async function resetLimit(key: LimiterKey, identifier: string): Promise<v
   try {
     await getLimiters()[key].resetUsedTokens(identifier);
   } catch (err) {
-    console.error(`[ratelimit] "${key}" reset failed`, err instanceof Error ? err.message : err);
+    console.error(`[ratelimit] "${key}" reset failed`, reason(err));
   }
 }

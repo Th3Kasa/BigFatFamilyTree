@@ -52,8 +52,10 @@ function sessionError(result: Exclude<SetPasswordResult, { ok: true }>): string 
       return "For your security, sign in again (an email sign-in link works), then set your password.";
     case "invalid":
       return `Password must be ${MIN} to ${MAX} characters.`;
-    case "busy":
+    case "too_many":
       return "Too many tries just now. Please wait a minute and try again.";
+    case "busy":
+      return "Password changes are paused for a moment. Please try again shortly.";
     default:
       return "Couldn't update the password. Please try again.";
   }
