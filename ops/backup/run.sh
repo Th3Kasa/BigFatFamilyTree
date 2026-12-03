@@ -15,8 +15,13 @@ KEY="nightly/${STAMP:0:4}/${STAMP:4:2}/bfft-$STAMP.dump"
 echo "::group::Dump"
 # Everything the app owns: public (incl. Better Auth tables) and backup.
 # Roles/passwords are not dumped; bootstrap SQL recreates them (see the runbook).
+# Session rows (live login tokens) and verification rows (reset/invite tokens)
+# are working state, not data to keep: their contents stay out of the archive.
+# The tables themselves are kept so a restore has the full schema.
 pg_dump "$NEON_BACKUP_URL" --schema=public --schema=backup --no-owner --no-privileges \
-  --no-publications --no-subscriptions -Fc -f "$FILE"
+  --no-publications --no-subscriptions \
+  --exclude-table-data=public.session --exclude-table-data=public.verification \
+  -Fc -f "$FILE"
 echo "dump size: $(stat -c %s "$FILE") bytes"
 echo "::endgroup::"
 
