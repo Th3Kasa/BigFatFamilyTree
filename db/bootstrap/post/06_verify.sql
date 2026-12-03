@@ -60,6 +60,33 @@ begin
     raise exception 'verify: an app role is in neon_superuser';
   end if;
 
+  -- Only the owner (app_migrator) holds TRUNCATE (ignores RLS), TRIGGER,
+  -- REFERENCES or MAINTAIN on any table: no runtime or backup role does,
+  -- directly, through a group role or through pg_maintain.
+  select string_agg(format('%s %s on %s table(s)', x.rolname, x.priv, x.tables), '; ') into names
+    from (select r.rolname, p.priv, count(*) tables
+            from pg_class c join pg_namespace s on s.oid = c.relnamespace
+           cross join (values ('authenticated'), ('anon'), ('service_role'), ('app_login'), ('app_service'), ('app_backup')) r(rolname)
+           cross join (values ('truncate'), ('trigger'), ('references'), ('maintain')) p(priv)
+           where s.nspname in ('public', 'backup') and c.relkind in ('r', 'p', 'v', 'm', 'f')
+             and has_table_privilege(r.rolname, c.oid, p.priv)
+           group by 1, 2) x;
+  if names is not null then raise exception 'verify: owner-only table privileges granted: %', names; end if;
+
+  -- No member, server or backup role can create temporary tables (pre/01
+  -- revokes TEMPORARY from PUBLIC): a temp table would shadow an unqualified
+  -- table name inside a SECURITY DEFINER function, since pg_temp is searched
+  -- first. app_migrator must keep it: REFRESH MATERIALIZED VIEW CONCURRENTLY
+  -- (people_refresh_groups, on every people write) builds a temp table as the
+  -- view's owner.
+  select string_agg(rolname, ', ') into names
+    from unnest(array['authenticated', 'anon', 'service_role', 'app_login', 'app_service', 'app_backup']) rolname
+   where has_database_privilege(rolname, current_database(), 'temporary');
+  if names is not null then raise exception 'verify: can create temporary tables: %', names; end if;
+  if not has_database_privilege('app_migrator', current_database(), 'temporary') then
+    raise exception 'verify: app_migrator needs TEMPORARY (person_groups is refreshed concurrently on every people write)';
+  end if;
+
   -- Member roles cannot touch Better Auth tables.
   if has_table_privilege('authenticated', 'public.account', 'select')
      or has_table_privilege('anon', 'public.account', 'select')

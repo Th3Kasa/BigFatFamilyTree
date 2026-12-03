@@ -41,7 +41,9 @@ begin
   end loop;
 end $$;
 
--- 2. Start from nothing.
+-- 2. Start from nothing. (Also what makes a re-run take back privileges that
+--    an older version of this file granted: "all tables" covers views and
+--    materialized views too.)
 revoke all on all tables in schema public from public, authenticated, anon, service_role;
 revoke all on all sequences in schema public from public, authenticated, anon, service_role;
 revoke all on all functions in schema public from public, authenticated, anon, service_role;
@@ -87,23 +89,35 @@ grant execute on function public.stamp_author() to public, anon, authenticated, 
 -- New in the migration (post/03): server only.
 grant execute on function public.create_member_profile(uuid, text, text, text, text, text, text, text, text) to service_role;
 
--- 4. Tables: Supabase's grants, verbatim (RLS is what limits rows, exactly as before).
+-- 4. Tables: which role may touch which table is Supabase's, verbatim (RLS is
+--    what limits rows, exactly as before). The privileges are only the four
+--    row operations. Supabase also granted TRUNCATE, TRIGGER, REFERENCES and
+--    MAINTAIN, which PostgREST could never send; here the app sends SQL
+--    directly as these roles, so they are left out:
+--      TRUNCATE    ignores RLS: one injected statement could empty a table.
+--      TRIGGER     lets a role attach triggers to tables it does not own.
+--      REFERENCES  lets a role point foreign keys at them.
+--      MAINTAIN    VACUUM/ANALYZE/REINDEX/CLUSTER/REFRESH (PG 17).
+--    Nothing needs them: triggers fire and foreign keys are checked without
+--    them, refresh_person_groups() refreshes person_groups as its owner
+--    (SECURITY DEFINER), and app_migrator owns every table, so migrations and
+--    ops keep all owner rights. post/06 fails if any of the four comes back.
 do $$
 declare
   t text;
-  all_privs constant text := 'delete, insert, maintain, references, select, trigger, truncate, update';
+  row_privs constant text := 'select, insert, update, delete';
 begin
   -- authenticated + anon + service_role
   foreach t in array array['audit_log','drive_connection','events','extraction_proposals','link_requests',
                            'media_uploads','people','post_comments','post_hearts','post_media','post_tags',
                            'posts','profiles','relationships','relative_suggestions','settings','transcripts'] loop
-    execute format('grant %s on table public.%I to authenticated, anon, service_role', all_privs, t);
+    execute format('grant %s on table public.%I to authenticated, anon, service_role', row_privs, t);
   end loop;
   -- authenticated + service_role
-  execute format('grant %s on table public.family_settings to authenticated, service_role', all_privs);
+  execute format('grant %s on table public.family_settings to authenticated, service_role', row_privs);
   -- service_role only
   foreach t in array array['claim_search_log','person_groups','pin_devices'] loop
-    execute format('grant %s on table public.%I to service_role', all_privs, t);
+    execute format('grant %s on table public.%I to service_role', row_privs, t);
   end loop;
 end $$;
 grant usage, select on all sequences in schema public to authenticated, service_role;

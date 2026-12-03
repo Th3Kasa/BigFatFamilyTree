@@ -62,5 +62,20 @@ grant pg_read_all_data to app_backup;
 
 -- Neither app role may create objects anywhere.
 revoke create on schema public from public;
+-- Nor temporary tables: PUBLIC has TEMPORARY on every database by default, and
+-- pg_temp is searched before the pinned search_path for table names, so a temp
+-- table could shadow one used unqualified inside a SECURITY DEFINER function.
+-- No app code or migration creates temporary tables. The one exception is
+-- internal: the people_refresh_groups trigger runs REFRESH MATERIALIZED VIEW
+-- CONCURRENTLY, which builds a temp table as the view's owner, so app_migrator
+-- (which no member or server role can become) keeps TEMPORARY; without it every
+-- insert/update/delete on people fails. The database owner (who runs this
+-- bootstrap and pg_restore) and Neon's neon_superuser keep their own grants.
+-- post/06 checks both sides.
+do $$
+begin
+  execute format('revoke temporary on database %I from public', current_database());
+  execute format('grant temporary on database %I to app_migrator', current_database());
+end $$;
 grant usage on schema public to authenticated, anon, service_role, app_migrator, app_backup;
 grant create on schema public to app_migrator;

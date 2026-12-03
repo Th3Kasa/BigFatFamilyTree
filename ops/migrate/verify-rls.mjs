@@ -43,6 +43,18 @@ const denied = async (c, sql) => {
     return e.code === "42501";
   }
 };
+const succeeds = async (c, sql) => {
+  await c.query("savepoint s");
+  try {
+    await c.query(sql);
+    await c.query("release savepoint s");
+    return true;
+  } catch (e) {
+    await c.query("rollback to savepoint s");
+    console.log(`     ${e.code}: ${e.message}`);
+    return false;
+  }
+};
 
 // Pick two real members who can see different things: one with a profile and
 // the service role read of profiles.
@@ -83,7 +95,41 @@ await asUser(members[0], async (c) => {
   ));
   check("member cannot read the backup schema", await denied(c, "select 1 from backup.events_20261027 limit 1"));
   check("member cannot become service_role", await denied(c, "set local role service_role"));
+  // Owner-only rights (db/bootstrap/post/05 section 4). Each statement runs in
+  // a savepoint of a transaction that is always rolled back, so even a wrongly
+  // granted TRUNCATE would undo itself.
+  check("member cannot truncate people (TRUNCATE ignores RLS)", await denied(c, "truncate public.people"));
+  check("member cannot add a trigger to people", await denied(
+    c,
+    "create trigger verify_rls_probe before update on public.people for each row execute function public.set_updated_at()",
+  ));
+  check("member cannot reindex people (MAINTAIN)", await denied(c, "reindex table public.people"));
+  check("member cannot create a temporary table", await denied(c, "create temp table verify_rls_probe (x int)"));
+  // A people write fires people_refresh_groups (statement level, even for zero
+  // rows): REFRESH MATERIALIZED VIEW CONCURRENTLY needs TEMPORARY for the
+  // view's owner, app_migrator (db/bootstrap/pre/01).
+  check("member writes to people still refresh person_groups", await succeeds(
+    c,
+    "update public.people set notes_en = notes_en where false",
+  ));
 });
+
+await asUser("", async (c) => {
+  check("anon cannot truncate people", await denied(c, "truncate public.people"));
+});
+
+{
+  // The privileged server role keeps row access but not owner-only rights.
+  const s = new pg.Client({ connectionString: serviceUrl });
+  await s.connect();
+  try {
+    await s.query("begin");
+    check("service role cannot truncate audit_log", await denied(s, "truncate public.audit_log"));
+  } finally {
+    await s.query("rollback").catch(() => {});
+    await s.end();
+  }
+}
 
 if (members[1]) {
   const [a, b] = await Promise.all([
