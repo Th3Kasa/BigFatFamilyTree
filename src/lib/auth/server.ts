@@ -168,11 +168,16 @@ export async function limitPasswordSignIn(email: unknown): Promise<void> {
   // Not a string: Better Auth's own body validation rejects the request.
   if (typeof email !== "string") return;
   const key = passwordSignInKey(email);
-  const [short, day] = await Promise.all([checkLimitStrict("signInAccount", key), checkLimitStrict("signInAccountDay", key)]);
-  if (short.unavailable || day.unavailable) {
-    throw new APIError("SERVICE_UNAVAILABLE", { message: "Sign-in is busy. Please try again shortly.", code: "SIGN_IN_BUSY" });
-  }
-  if (!short.success || !day.success) throw invalidCredentialsError();
+  const busy = () =>
+    new APIError("SERVICE_UNAVAILABLE", { message: "Sign-in is busy. Please try again shortly.", code: "SIGN_IN_BUSY" });
+  // The day's budget is taken only by tries the 15-minute budget let through
+  // (as for PIN lockouts), so a burst can't use up a whole day at once.
+  const short = await checkLimitStrict("signInAccount", key);
+  if (short.unavailable) throw busy();
+  if (!short.success) throw invalidCredentialsError();
+  const day = await checkLimitStrict("signInAccountDay", key);
+  if (day.unavailable) throw busy();
+  if (!day.success) throw invalidCredentialsError();
 }
 
 /** A successful sign-in clears that address's failed tries. Best effort. */

@@ -116,6 +116,12 @@ describe("per-account limit on email + password sign-in", { timeout: 30_000 }, (
     expect(await signIn(EMAIL, PASSWORD)).toEqual(await signIn(ghost, PASSWORD));
   });
 
+  it("tries refused by the 15-minute budget don't use up the day's", async () => {
+    mem.counters.set(`signInAccount:${key(EMAIL)}`, 10);
+    for (let i = 0; i < 3; i++) expect(await signIn(EMAIL, PASSWORD)).toEqual(WRONG);
+    expect(mem.counters.has(`signInAccountDay:${key(EMAIL)}`)).toBe(false);
+  });
+
   it("30 tries a day is the daily cap", async () => {
     mem.counters.set(`signInAccountDay:${key(EMAIL)}`, 30);
     expect(await signIn(EMAIL, PASSWORD)).toEqual(WRONG);
