@@ -14,7 +14,7 @@
 --                  (lib/db/client.ts). A query outside the wrapper fails.
 --   app_service    privileged server code (lib/db/service.ts). BYPASSRLS.
 --   app_migrator   owns every object; drizzle-kit migrations and ops only.
---   app_backup     read-only, for the nightly pg_dump.
+--   app_backup     read-only (BYPASSRLS so pg_dump sees every row), for the nightly pg_dump.
 do $$
 begin
   if not exists (select 1 from pg_roles where rolname = 'authenticated') then
@@ -36,7 +36,7 @@ begin
     create role app_migrator login inherit nobypassrls nocreatedb nocreaterole connection limit 5;
   end if;
   if not exists (select 1 from pg_roles where rolname = 'app_backup') then
-    create role app_backup login inherit nobypassrls nocreatedb nocreaterole connection limit 2;
+    create role app_backup login inherit bypassrls nocreatedb nocreaterole connection limit 2;
   end if;
 end $$;
 
@@ -47,7 +47,10 @@ alter role service_role nologin nobypassrls;
 alter role app_login noinherit nobypassrls;
 alter role app_service bypassrls;
 alter role app_migrator nobypassrls;
-alter role app_backup nobypassrls;
+-- pg_dump must read every row: pg_read_all_data does not skip row-level security,
+-- so the backup role needs BYPASSRLS. It is still read-only (no write privilege
+-- anywhere) and its credential lives only in the db-backup environment.
+alter role app_backup bypassrls;
 
 grant authenticated, anon to app_login;
 grant service_role to app_service;

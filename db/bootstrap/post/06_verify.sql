@@ -43,8 +43,18 @@ begin
     raise exception 'verify: app_login can read people without SET ROLE';
   end if;
   select string_agg(rolname, ', ') into names from pg_roles
-   where rolbypassrls and rolname in ('authenticated', 'anon', 'service_role', 'app_login', 'app_migrator', 'app_backup');
+   where rolbypassrls and rolname in ('authenticated', 'anon', 'service_role', 'app_login', 'app_migrator');
   if names is not null then raise exception 'verify: unexpected BYPASSRLS on %', names; end if;
+  -- The backup role bypasses RLS by necessity, so it must be strictly read-only.
+  if not (select rolbypassrls from pg_roles where rolname = 'app_backup') then
+    raise exception 'verify: app_backup needs BYPASSRLS for pg_dump';
+  end if;
+  select string_agg(c.relname, ', ') into names
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname in ('public', 'backup') and c.relkind in ('r', 'p')
+     and (has_table_privilege('app_backup', c.oid, 'insert') or has_table_privilege('app_backup', c.oid, 'update')
+          or has_table_privilege('app_backup', c.oid, 'delete') or has_table_privilege('app_backup', c.oid, 'truncate'));
+  if names is not null then raise exception 'verify: app_backup can write to %', names; end if;
   if exists (select 1 from pg_auth_members m join pg_roles r on r.oid = m.roleid join pg_roles u on u.oid = m.member
               where u.rolname in ('app_login', 'app_service', 'app_migrator', 'app_backup') and r.rolname = 'neon_superuser') then
     raise exception 'verify: an app role is in neon_superuser';
