@@ -32,10 +32,16 @@ jobs:
           fi
           # A PostgREST read runs a real query, which counts as project activity.
           # RLS may return [] for the anon role; any non-5xx answer means it is up.
-          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
-            -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
-            "$SUPABASE_URL/rest/v1/settings?select=key&limit=1" || echo 000)
-          echo "Supabase REST: HTTP $code"
+          # Retry before alerting: a one-off edge error (e.g. Cloudflare 526 on
+          # 2026-12-10, issue #328) isn't an outage.
+          for attempt in 1 2 3 4; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+              "$SUPABASE_URL/rest/v1/settings?select=key&limit=1" || echo 000)
+            echo "Supabase REST (attempt $attempt): HTTP $code"
+            if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then break; fi
+            if [ "$attempt" -lt 4 ]; then sleep 30; fi
+          done
           if [ "$code" = "000" ] || [ "$code" -ge 500 ]; then
             echo "::error::Supabase is unreachable or paused (HTTP $code). Restore it in the Supabase dashboard."
             exit 1
@@ -51,9 +57,13 @@ jobs:
             echo "::error::Repository secrets UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN are not set."
             exit 1
           fi
-          body=$(curl -s --max-time 30 -H "Authorization: Bearer $UPSTASH_REDIS_REST_TOKEN" \
-            "$UPSTASH_REDIS_REST_URL/ping" || true)
-          echo "Upstash: $body"
+          for attempt in 1 2 3 4; do
+            body=$(curl -s --max-time 30 -H "Authorization: Bearer $UPSTASH_REDIS_REST_TOKEN" \
+              "$UPSTASH_REDIS_REST_URL/ping" || true)
+            echo "Upstash (attempt $attempt): $body"
+            if [ "$body" = '{"result":"PONG"}' ]; then break; fi
+            if [ "$attempt" -lt 4 ]; then sleep 30; fi
+          done
           if [ "$body" != '{"result":"PONG"}' ]; then
             echo "::error::Upstash Redis did not answer PING. The database may have been removed; recreate it and update the Vercel env vars."
             exit 1
