@@ -31,19 +31,26 @@ jobs:
             exit 1
           fi
           # A PostgREST read runs a real query, which counts as project activity.
-          # RLS may return [] for the anon role; any non-5xx answer means it is up.
+          # RLS returns [] for the anon role, so expect HTTP 200. (Until 2026-12 this
+          # asked for a `key` column that settings doesn't have: every run got a 400,
+          # which PostgREST can answer from its schema cache without touching Postgres.)
           # Retry before alerting: a one-off edge error (e.g. Cloudflare 526 on
           # 2026-12-10, issue #328) isn't an outage.
           for attempt in 1 2 3 4; do
             code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
               -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
-              "$SUPABASE_URL/rest/v1/settings?select=key&limit=1" || echo 000)
+              "$SUPABASE_URL/rest/v1/settings?select=id&limit=1" || true)
+            code=${code:-000}
             echo "Supabase REST (attempt $attempt): HTTP $code"
             if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then break; fi
             if [ "$attempt" -lt 4 ]; then sleep 30; fi
           done
           if [ "$code" = "000" ] || [ "$code" -ge 500 ]; then
             echo "::error::Supabase is unreachable or paused (HTTP $code). Restore it in the Supabase dashboard."
+            exit 1
+          fi
+          if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+            echo "::error::Supabase answered HTTP $code, so the keep-alive query did not run. Check the SUPABASE_ANON_KEY secret and the query in this step."
             exit 1
           fi
 
