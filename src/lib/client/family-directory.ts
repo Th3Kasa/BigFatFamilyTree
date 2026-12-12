@@ -5,7 +5,7 @@ import { getDisplayName } from "@/lib/utils";
 /**
  * Client-side family directory used by the top-bar search, the mobile people
  * sheet and the Add menu's person picker. Loaded lazily (on first focus/open)
- * by a server action that reads as the signed-in member (lib/actions/directory.ts),
+ * by a server action that reads as the signed-in member (src/lib/actions/directory.ts),
  * so RLS applies exactly as on the server; photos arrive as /api/photo links
  * (signRowPhotos). Results are cached briefly so opening search twice doesn't refetch.
  */

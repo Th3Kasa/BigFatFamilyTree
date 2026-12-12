@@ -26,7 +26,7 @@ import { isSafeStoragePath } from "./photo-path";
 // `<uuid>/x.jpg`. The database keeps storing the object name without the
 // bucket, unchanged (scripts/migrate/copy-storage-to-r2.mjs copied them that way).
 //
-// Nothing here decides WHO may read or write: lib/storage/access.ts runs the
+// Nothing here decides WHO may read or write: src/lib/storage/access.ts runs the
 // member's permission check first and is the only caller that hands a URL to a
 // browser. URLs issued here live 5 minutes at most, and an upload URL fixes
 // the content type and exact size, so the browser can't change either.

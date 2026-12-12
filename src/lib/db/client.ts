@@ -46,7 +46,7 @@ async function runAs<T>(userId: string, fn: (tx: Tx) => Promise<T>): Promise<T> 
 
 /**
  * Run `fn` as the signed-in member `userId` (RLS applies as that member).
- * `userId` must come from the verified session (lib/auth/session.ts), never
+ * `userId` must come from the verified session (src/lib/auth/session.ts), never
  * from the request; it is validated as a uuid and sent as a bind parameter.
  */
 export function withUser<T>(userId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {

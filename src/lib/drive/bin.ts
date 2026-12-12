@@ -16,7 +16,7 @@ export type BinResult = {
 type Row = { id: string; drive_original_id: string; drive_display_id: string; total: number };
 
 // post_media.drive_trashed_at comes from migration 34, which the live database
-// may not have yet; it is deliberately absent from lib/db/schema.ts, so these
+// may not have yet; it is deliberately absent from src/lib/db/schema.ts, so these
 // two statements name it in plain SQL. Without it they fail with 42703, which
 // reads as "not available", exactly as the old PostgREST error did.
 

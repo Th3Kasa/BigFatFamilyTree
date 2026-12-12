@@ -2,7 +2,7 @@ import "server-only";
 // Bootstrap admins are auto-provisioned although public sign-up is off. Used
 // by the login server action (app/(auth)/login/actions.ts creates the Better
 // Auth user, credential and profile as app_service, only while no admin
-// exists) and by lib/auth/server.ts (promotes that account on its first
+// exists) and by src/lib/auth/server.ts (promotes that account on its first
 // sign-in, again only while no admin exists).
 //
 // Credentials come from the BOOTSTRAP_ADMIN_CREDENTIALS env var — never from

@@ -3,7 +3,7 @@ import { magicLinkClient } from "better-auth/client/plugins";
 
 // Browser side of Better Auth. Same origin (/api/auth), so no base URL and no
 // CORS. Only the email flows use it: password sign-in, magic links and password
-// resets. PIN forms keep calling their server actions (lib/actions/pin.ts).
+// resets. PIN forms keep calling their server actions (src/lib/actions/pin.ts).
 export const authClient = createAuthClient({ plugins: [magicLinkClient()] });
 
 /** What a failed Better Auth call returns (fields are optional on purpose). */

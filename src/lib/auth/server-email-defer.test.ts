@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Password-reset and sign-in-link requests through the REAL Better Auth
-// instance (lib/auth/server.ts) over its in-memory adapter: the account lookup
+// instance (src/lib/auth/server.ts) over its in-memory adapter: the account lookup
 // and the Resend call run only after the response (Next's after()), so a known
 // and an unknown address get the same reply after the same work.
 

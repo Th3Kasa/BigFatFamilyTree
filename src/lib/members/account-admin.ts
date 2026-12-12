@@ -22,7 +22,7 @@ export const INVITE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Can this account be made an admin? Admins sign in by email (a 4-digit PIN is
- * too weak for an admin, lib/auth/pin-session.ts), so it needs a real email to
+ * too weak for an admin, src/lib/auth/pin-session.ts), so it needs a real email to
  * send a sign-in link to. False if the account can't be read. Every path that
  * makes an admin calls this.
  */
@@ -55,7 +55,7 @@ export function inviteRedirectUrl(): string {
 
 /**
  * The emailed link: Better Auth's reset endpoint on the same site checks the
- * token and forwards to the landing path with ?token=... (lib/auth/server.ts
+ * token and forwards to the landing path with ?token=... (src/lib/auth/server.ts
  * refuses it for PIN accounts).
  */
 export function inviteLink(redirectTo: string, token: string): string {

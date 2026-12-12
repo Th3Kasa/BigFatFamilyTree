@@ -9,6 +9,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      // tests/ stays at the root: "@/tests/..." must resolve there, not under src/
+      "@/tests": path.resolve(__dirname, "tests"),
       "@": path.resolve(__dirname, "src"),
       "server-only": path.resolve(__dirname, "tests/stubs/server-only.ts"),
     },

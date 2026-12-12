@@ -1,5 +1,5 @@
 // @vitest-environment node
-// resetMemberPin (lib/actions/pin.ts): the per-admin limit fails CLOSED when
+// resetMemberPin (src/lib/actions/pin.ts): the per-admin limit fails CLOSED when
 // Upstash is unreachable (a credential write), and nothing is read or written.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

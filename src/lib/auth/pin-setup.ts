@@ -65,10 +65,10 @@ export function isFreshSignIn(lastSignInAt: string | null | undefined, now: numb
   return age >= 0 && age <= maxAgeMs;
 }
 
-/** How the current session was started (session.auth_method + session.created_at, lib/auth/session.ts). */
+/** How the current session was started (session.auth_method + session.created_at, src/lib/auth/session.ts). */
 export type SessionStart = { authMethod: string | null | undefined; createdAt: Date | string | null | undefined };
 
-/** Session start methods that prove control of the account's email (lib/auth/server.ts authMethodFor). */
+/** Session start methods that prove control of the account's email (src/lib/auth/server.ts authMethodFor). */
 const EMAIL_LINK_METHODS: ReadonlySet<string> = new Set(["magic_link"]);
 
 /**

@@ -1,6 +1,6 @@
 // @vitest-environment node
-// updateUserRole (lib/actions/admin.ts) and the tree-layout actions
-// (lib/actions/canvas.ts): who may do what, as the signed-in member.
+// updateUserRole (src/lib/actions/admin.ts) and the tree-layout actions
+// (src/lib/actions/canvas.ts): who may do what, as the signed-in member.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { fakeDb, pgError, type FakeDb, type FakeOptions, type Row } from "@/tests/stubs/fake-tables";
 

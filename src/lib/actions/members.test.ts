@@ -1,5 +1,5 @@
 // @vitest-environment node
-// lib/actions/members.ts on Drizzle: every statement runs as the verified caller
+// src/lib/actions/members.ts on Drizzle: every statement runs as the verified caller
 // (memberDbFor(ctx.userId)), the guards and "nothing changed" checks are the
 // same, and Postgres errors (23503, 23505, RAISE hints) map to the same messages.
 import { beforeEach, describe, expect, test, vi } from "vitest";

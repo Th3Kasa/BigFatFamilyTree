@@ -17,12 +17,12 @@ const strongSecret = z.string().min(32, { message: "must be at least 32 characte
 export const envSchema = z.object({
   // ── database (Neon) ──────────────────────────────────────────────────────
   // Pooled, login role app_login (LOGIN NOINHERIT, member of the NOLOGIN roles
-  // authenticated and anon only). Every query runs inside lib/db/client.ts
+  // authenticated and anon only). Every query runs inside src/lib/db/client.ts
   // withUser()/withAnon(), which sets role authenticated (or anon) for that one
   // transaction; outside it the login role can read nothing.
   DATABASE_URL: postgresUrl,
   // Pooled, role app_service (BYPASSRLS; replaces Supabase's service_role).
-  // Read only by lib/db/service.ts (server-only).
+  // Read only by src/lib/db/service.ts (server-only).
   DATABASE_URL_SERVICE: postgresUrl,
   // Direct (unpooled), role app_migrator. Used by drizzle-kit and ops scripts
   // only, never by the running app, so it is optional here.

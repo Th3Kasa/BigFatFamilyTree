@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 
 // The per-account limit on email + password sign-in, through the REAL Better
-// Auth instance from lib/auth/server.ts (its hooks included) over Better Auth's
+// Auth instance from src/lib/auth/server.ts (its hooks included) over Better Auth's
 // in-memory adapter. Upstash is replaced by in-memory counters.
 
 const mem = vi.hoisted(() => ({

@@ -2,7 +2,7 @@ import "server-only";
 import bcrypt from "bcryptjs";
 import { hashPassword as scryptHash, verifyPassword as scryptVerify } from "better-auth/crypto";
 
-// Password hashing for Better Auth (lib/auth/server.ts) and the PIN flows.
+// Password hashing for Better Auth (src/lib/auth/server.ts) and the PIN flows.
 //
 // New hashes are always Better Auth's default scrypt. Accounts imported from
 // Supabase still carry bcrypt hashes ("$2a$10$..."); those are verified with

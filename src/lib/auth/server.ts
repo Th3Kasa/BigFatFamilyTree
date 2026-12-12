@@ -22,20 +22,20 @@ import { errorMessage } from "@/lib/db/errors";
 // Better Auth: the one place sessions are created and checked.
 //
 //  * Its four tables (user, session, account, verification) are reached only
-//    through app_service (lib/db/service.ts serviceDbForAuth); the member roles
+//    through app_service (src/lib/db/service.ts serviceDbForAuth); the member roles
 //    have no privileges on them.
 //  * Sessions live in the database, 30 days, extended once a day while used;
 //    the cookie is httpOnly, SameSite=Lax and Secure in production. A signed
 //    60-second cookie cache spares the middleware a query per request, so a
 //    revoked session (sign-out elsewhere, a new PIN or password) can still be
 //    ROUTED as signed in for at most a minute; server code that decides
-//    anything reads the database every time (lib/auth/session.ts,
+//    anything reads the database every time (src/lib/auth/session.ts,
 //    disableCookieCache), so it never acts on a revoked session.
 //  * Passwords: new hashes are scrypt; bcrypt hashes imported from Supabase are
 //    verified with bcryptjs and rehashed to scrypt after a successful sign-in.
 //  * Public sign-up is off: accounts are made only by the family-PIN join, an
 //    admin invitation or the first-admin bootstrap, all server-side.
-//  * Better Auth's own rate limiter is off: the Upstash limits in lib/ratelimit
+//  * Better Auth's own rate limiter is off: the Upstash limits in src/lib/ratelimit
 //    (middleware + PIN flows + the per-account sign-in limit below) stay the
 //    single source of truth.
 
@@ -53,7 +53,7 @@ export const EMAIL_LINK_TTL_SECONDS = 60 * 60;
 
 export type AuthMethod = "password" | "pin" | "magic_link";
 
-// Set only by lib/auth/pin-session.ts around its own server-side sign-in, so a
+// Set only by src/lib/auth/pin-session.ts around its own server-side sign-in, so a
 // session can be marked "pin". Nothing a browser sends can set it.
 const pinSignIn = new AsyncLocalStorage<true>();
 
@@ -65,7 +65,7 @@ export function runAsPinSignIn<T>(fn: () => Promise<T>): Promise<T> {
 /**
  * How a session was started, recorded in session.auth_method (it replaces the
  * JWT `amr` claim Supabase had). Only "magic_link" counts as an email-link
- * sign-in (lib/auth/pin-setup.ts hasRecentEmailLinkSignIn).
+ * sign-in (src/lib/auth/pin-setup.ts hasRecentEmailLinkSignIn).
  */
 export function authMethodFor(path: string | undefined, isPin: boolean): AuthMethod | null {
   if (path === "/sign-in/email") return isPin ? "pin" : "password";

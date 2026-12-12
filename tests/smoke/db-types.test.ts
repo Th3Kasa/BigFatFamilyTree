@@ -1,7 +1,7 @@
 import { describe, it, expectTypeOf } from "vitest";
 import type { events, people, relationships } from "@/lib/db/schema";
 
-// The row types now come from the Drizzle schema (lib/db/schema.ts), which
+// The row types now come from the Drizzle schema (src/lib/db/schema.ts), which
 // replaced the generated Supabase `Database` type: the enums must stay exact.
 describe("Database types", () => {
   it("types the people, events and relationships rows from the schema", () => {

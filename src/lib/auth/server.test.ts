@@ -75,9 +75,9 @@ describe("trusted origins", () => {
 describe("session cookie cache", () => {
   it("the middleware trusts the signed cookie cache for 60 seconds at most", () => {
     expect(SESSION_COOKIE_CACHE_SECONDS).toBe(60);
-    const code = readFileSync(path.join(process.cwd(), "lib/auth/server.ts"), "utf8");
+    const code = readFileSync(path.join(process.cwd(), "src/lib/auth/server.ts"), "utf8");
     expect(code).toContain('cookieCache: { enabled: true, maxAge: SESSION_COOKIE_CACHE_SECONDS, strategy: "compact" }');
     // Server code never answers from the cache.
-    expect(readFileSync(path.join(process.cwd(), "lib/auth/session.ts"), "utf8")).toContain("disableCookieCache: true");
+    expect(readFileSync(path.join(process.cwd(), "src/lib/auth/session.ts"), "utf8")).toContain("disableCookieCache: true");
   });
 });

@@ -41,7 +41,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { toIsoTimestampNotNull } from "./timestamps";
 
-/** timestamptz read as the ISO string PostgREST used to return (see lib/db/timestamps.ts). */
+/** timestamptz read as the ISO string PostgREST used to return (see src/lib/db/timestamps.ts). */
 const timestamptz = customType<{ data: string; driverData: string }>({
   dataType() {
     return "timestamp with time zone";
@@ -498,7 +498,7 @@ export const postMedia = pgTable(
     height: integer("height"),
     // No drive_trashed_at: supabase/migrations/20260604000034_bin_deleted_photos.sql
     // was never applied to the live database, so the column does not exist.
-    // lib/drive/bin.ts reads and writes it with plain SQL and reports "not
+    // src/lib/drive/bin.ts reads and writes it with plain SQL and reports "not
     // available" while it is missing. Add it here (with its partial index
     // post_media_untrashed_idx) in the same change that adds it to the database.
   },

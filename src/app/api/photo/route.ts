@@ -16,7 +16,7 @@ const notFound = () => new NextResponse("Not found", { status: 404, headers: { "
  * /api/photo?p=<path in bucket>&w=<128|384|1024>
  *
  * The member's own access is checked first (the old storage policy
- * photos_approved_read, lib/storage/access.ts): signed-out visitors and
+ * photos_approved_read, src/lib/storage/access.ts): signed-out visitors and
  * unapproved members get a 404. The file is then read from R2 by the server,
  * so no storage URL ever reaches the browser. The address
  * never changes for a given photo (uploads never overwrite a path), so the

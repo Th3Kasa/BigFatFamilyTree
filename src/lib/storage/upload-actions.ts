@@ -17,7 +17,7 @@ import { errorMessage } from "@/lib/db/errors";
 //      photos_editor_insert policy), picks the object name itself, and returns
 //      an upload URL that lives 5 minutes and fixes the content type and the
 //      exact size.
-//   2. The browser PUTs the file to that URL (lib/media/upload-client.ts).
+//   2. The browser PUTs the file to that URL (src/lib/media/upload-client.ts).
 //   3. finishPhotoUpload: the server checks the object really landed with an
 //      allowed type and size, and that its first bytes are that image type.
 //

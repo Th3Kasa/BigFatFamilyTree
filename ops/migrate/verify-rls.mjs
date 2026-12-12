@@ -1,5 +1,5 @@
 // Live check of the privilege model on a migrated Neon branch, as the runtime
-// role (app_login) through the same transaction shape lib/db/client.ts uses.
+// role (app_login) through the same transaction shape src/lib/db/client.ts uses.
 // Prints pass/fail lines only: never a connection string, id or row content.
 //
 //   node --env-file=.env.neon.rehearsal.local ops/migrate/verify-rls.mjs

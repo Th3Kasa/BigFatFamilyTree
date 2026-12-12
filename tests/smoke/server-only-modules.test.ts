@@ -1,5 +1,5 @@
 // @vitest-environment node
-// lib/env.ts (every secret's name and value) and lib/auth/bootstrap.ts (the
+// src/lib/env.ts (every secret's name and value) and src/lib/auth/bootstrap.ts (the
 // bootstrap admin credentials) must never reach a browser bundle: both start
 // with `import "server-only"`, which fails the build if a client component
 // imports them. No client file imports them today.
@@ -8,7 +8,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = path.resolve(__dirname, "../..");
-const GUARDED = ["lib/env.ts", "lib/auth/bootstrap.ts"];
+const GUARDED = ["src/lib/env.ts", "src/lib/auth/bootstrap.ts"];
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -25,7 +25,7 @@ describe("server-only modules", () => {
   });
 
   it("no client component imports them directly", () => {
-    const clientFiles = ["app", "components", "lib"]
+    const clientFiles = ["src/app", "src/components", "src/lib"]
       .flatMap((d) => walk(path.join(ROOT, d)))
       .map((f) => ({ f, code: readFileSync(f, "utf8") }))
       .filter(({ code }) => /^\s*["']use client["']/.test(code));

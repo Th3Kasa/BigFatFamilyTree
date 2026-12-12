@@ -1,6 +1,6 @@
 // @vitest-environment node
-// createEvent / deleteEvent (lib/actions/events.ts) and the admin-only Drive
-// actions (lib/actions/drive.ts), as the signed-in member.
+// createEvent / deleteEvent (src/lib/actions/events.ts) and the admin-only Drive
+// actions (src/lib/actions/drive.ts), as the signed-in member.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { fakeDb, pgError, type FakeDb, type FakeOptions } from "@/tests/stubs/fake-tables";
 import { OUT_OF_SCOPE } from "@/lib/people/write-errors";

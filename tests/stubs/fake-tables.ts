@@ -1,5 +1,5 @@
 // An in-memory stand-in for the Drizzle transaction the server actions use
-// (memberDb().run and withService callbacks), for tests of lib/actions/*.
+// (memberDb().run and withService callbacks), for tests of src/lib/actions/*.
 //
 // It understands only what those actions use:
 //   select(fields?).from(t)[.where(p)][.orderBy(...)][.limit(n)]
@@ -229,7 +229,7 @@ export type FakeDb = ReturnType<typeof fakeDb>;
 
 /**
  * What memberDb() returns, over a fake transaction: `run` gives `{ data, error }`
- * exactly as the real one does (lib/db/result.ts attempt()).
+ * exactly as the real one does (src/lib/db/result.ts attempt()).
  */
 export function fakeMember(userId: string | null, tx: unknown) {
   return {

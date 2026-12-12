@@ -37,7 +37,7 @@ export function withService<T>(actorId: string | null, fn: (tx: Tx) => Promise<T
 /**
  * The Drizzle instance Better Auth's adapter uses for its own four tables
  * (user, session, account, verification), which the authenticated/anon roles cannot touch.
- * lib/auth/server.ts is its only caller.
+ * src/lib/auth/server.ts is its only caller.
  */
 export function serviceDbForAuth(): Db {
   return serviceDb();

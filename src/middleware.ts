@@ -121,7 +121,7 @@ function clientIp(request: NextRequest): string {
  * cookie means no lookup at all. A failed lookup reads as signed out. This may
  * answer from Better Auth's signed cookie cache (60 seconds,
  * SESSION_COOKIE_CACHE_SECONDS): routing only; server code re-checks the
- * database on every request (lib/auth/session.ts).
+ * database on every request (src/lib/auth/session.ts).
  */
 async function sessionFor(request: NextRequest): Promise<{ userId: string | null; setCookies: string[] }> {
   if (!getSessionCookie(request, { cookiePrefix: AUTH_COOKIE_PREFIX })) return { userId: null, setCookies: [] };
@@ -157,7 +157,7 @@ export async function middleware(request: NextRequest) {
 
   if (isCredentialEndpoint(pathname, request.method)) {
     // Email + password sign-in has its own, tighter per-IP budget (10 a
-    // minute); a per-account budget is applied inside Better Auth (lib/auth/server.ts).
+    // minute); a per-account budget is applied inside Better Auth (src/lib/auth/server.ts).
     const limit = await checkLimitStrict(credentialLimiterFor(pathname), clientIp(request));
     if (limit.unavailable) {
       return applySecurityHeaders(

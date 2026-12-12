@@ -1,6 +1,6 @@
 // The signed-in account as the app shell (TopBar, UserMenu, MobileTabBar)
 // sees it. Client-safe: no secrets, built on the server by
-// lib/auth/session.ts getAccountUser().
+// src/lib/auth/session.ts getAccountUser().
 //
 // The two nested objects keep the key names the shell read from Supabase's
 // User, so the components did not have to change: `app_metadata.login` is the

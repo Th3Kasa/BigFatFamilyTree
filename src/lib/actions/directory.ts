@@ -9,7 +9,7 @@ import type { Directory, DirectoryPerson, DirectoryStory } from "@/lib/client/fa
 
 /**
  * The family directory for the top-bar search, the mobile people sheet and the
- * Add menu's person picker (lib/client/family-directory.ts). Read as the
+ * Add menu's person picker (src/lib/client/family-directory.ts). Read as the
  * signed-in member (withUser), so RLS applies exactly as it did when the
  * browser queried Supabase with the member's session: signed out, or not yet
  * approved, the directory is empty.

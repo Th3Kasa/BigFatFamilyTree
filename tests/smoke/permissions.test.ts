@@ -219,8 +219,13 @@ describe("the service-role key stays on the server", () => {
     return out;
   }
 
-  const files = ["app", "components", "lib"].flatMap((d) => walk(path.join(root, d)));
-  // The privileged door is lib/db/service.ts now (app_service, BYPASSRLS; it replaced
+  const files = ["src/app", "src/components", "src/lib"].flatMap((d) => walk(path.join(root, d)));
+
+  it("walks the source tree (a wrong root must not pass vacuously)", () => {
+    expect(files.length).toBeGreaterThan(0);
+  });
+
+  // The privileged door is src/lib/db/service.ts now (app_service, BYPASSRLS; it replaced
   // Supabase's service-role client): every module that opens it, or names its URL.
   // Tests that mock it are never bundled, so they are not counted.
   const users = files.filter((f) =>

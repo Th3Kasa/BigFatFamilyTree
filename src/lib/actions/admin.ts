@@ -49,7 +49,7 @@ export async function updateUserRole(
     return { success: false, error: "Forbidden." };
   }
 
-  // The same owner / super-admin rule as changeMemberRole (lib/actions/members.ts):
+  // The same owner / super-admin rule as changeMemberRole (src/lib/actions/members.ts):
   // normal admins switch Viewer / Editor; anything to or from Admin, and the
   // owner's own account, is the owner's call. The database guard repeats it.
   const { data: targetRows } = await db.run((tx) =>

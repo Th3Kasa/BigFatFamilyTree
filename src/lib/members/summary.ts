@@ -4,7 +4,7 @@
 import { birthYearOf } from "./match";
 import type { Gender, PersonSummary } from "./types";
 
-/** The `people` columns a caller must select to build summaries (lib/members/admin-data.ts selects exactly these). */
+/** The `people` columns a caller must select to build summaries (src/lib/members/admin-data.ts selects exactly these). */
 export type PersonRow = {
   id: string;
   slug: string | null;

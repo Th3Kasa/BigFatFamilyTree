@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 // The CSP's connect-src must allow exactly the origin a real presigned upload
-// URL (lib/storage/r2.ts presignPut) points at, or every browser upload breaks.
+// URL (src/lib/storage/r2.ts presignPut) points at, or every browser upload breaks.
 
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
 const BUCKET = "bfft-media-test";

@@ -1,7 +1,7 @@
 import "server-only";
 import { signPhotoValues, signRowPhotos } from "./sign";
 
-// Photo links are plain /api/photo addresses now (lib/storage/sign.ts): no
+// Photo links are plain /api/photo addresses now (src/lib/storage/sign.ts): no
 // storage client is needed to make them. The first argument (once the
 // Supabase client) is kept, and ignored, so the existing call sites stay as
 // they are.

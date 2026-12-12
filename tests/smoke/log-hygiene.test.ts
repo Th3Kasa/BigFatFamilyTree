@@ -2,7 +2,7 @@
 // Server logs never carry a raw error object or a raw error message: Drizzle's
 // message is "Failed query: … params: …" (bound values such as password
 // hashes and ids), and Upstash/Resend errors can carry request details. Server
-// code logs errorMessage(e) from lib/db/errors (or err.message in the rate
+// code logs errorMessage(e) from src/lib/db/errors (or err.message in the rate
 // limiter) instead. Client components ("use client") are out of scope.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -21,7 +21,7 @@ function walk(dir: string, out: string[] = []): string[] {
 
 const isClient = (code: string) => /^\s*(\/\/[^\n]*\n\s*)*["']use client["']/.test(code);
 
-const serverFiles = [...walk(path.join(ROOT, "lib")), ...walk(path.join(ROOT, "app")), path.join(ROOT, "middleware.ts")]
+const serverFiles = [...walk(path.join(ROOT, "src/lib")), ...walk(path.join(ROOT, "src/app")), path.join(ROOT, "src/middleware.ts")]
   .map((f) => ({ f: path.relative(ROOT, f), code: readFileSync(f, "utf8") }))
   .filter(({ code }) => !isClient(code));
 
@@ -33,7 +33,7 @@ const RAW_MESSAGE = /console\.\w+\(.*\b(\w+) instanceof Error \? \1\.message : \
 describe("server log hygiene", () => {
   it("scans the server code", () => {
     expect(serverFiles.length).toBeGreaterThan(50);
-    expect(serverFiles.some(({ f }) => f.replace(/\\/g, "/") === "lib/members/checklist-data.ts")).toBe(true);
+    expect(serverFiles.some(({ f }) => f.replace(/\\/g, "/") === "src/lib/members/checklist-data.ts")).toBe(true);
   });
 
   it("no console call logs a raw error object or a raw error message", () => {

@@ -6,7 +6,7 @@ import { EMAIL_FROM } from "@/lib/notify/payloads";
 // invitation), sent through Resend. The copy and look are ported from the old
 // Supabase templates (supabase/email-templates/{magic-link,reset-password,invite-user}.html).
 //
-// Unlike lib/notify (best-effort notifications), a failure here throws: the
+// Unlike src/lib/notify (best-effort notifications), a failure here throws: the
 // person is waiting for this email, so the sign-in form must say it failed.
 
 export type AuthEmailKind = "magic-link" | "reset-password" | "invite";

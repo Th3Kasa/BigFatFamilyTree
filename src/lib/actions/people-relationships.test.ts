@@ -1,5 +1,5 @@
 // @vitest-environment node
-// The family-editing actions (lib/actions/people.ts, lib/actions/relationships.ts)
+// The family-editing actions (src/lib/actions/people.ts, src/lib/actions/relationships.ts)
 // as the signed-in member: scope refusals (RLS skips or refuses), the guards
 // that protect existing links, partial-success messages, and revalidation of
 // BOTH people a relationship touches.

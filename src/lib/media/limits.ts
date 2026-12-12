@@ -36,7 +36,7 @@ export type PhotoType = (typeof PHOTO_TYPES)[number];
 
 export const isPhotoType = (t: string): t is PhotoType => (PHOTO_TYPES as readonly string[]).includes(t);
 
-// Profile photos and audio live in Cloudflare R2 (lib/storage/r2.ts). These
+// Profile photos and audio live in Cloudflare R2 (src/lib/storage/r2.ts). These
 // are the limits the old Supabase buckets enforced (file_size_limit and
 // allowed_mime_types in supabase/migrations/2026051900001{1,2}_storage_*.sql);
 // the server now signs them into every upload URL.

@@ -17,7 +17,7 @@ export function memberEmail(userId: string = randomUUID()): string {
  * The (Better Auth credential) password of a PIN account:
  *   base64url(HMAC-SHA256(key, userId + ":" + pin)),  key = "bff-pin:" + secret
  * where secret = APP_HMAC_SECRET (PIN_PEPPER_LEGACY for passwords set before
- * the move off Supabase; see lib/auth/pin-accounts.ts).
+ * the move off Supabase; see src/lib/auth/pin-accounts.ts).
  * A 4-digit PIN is therefore never the stored password; guessing needs both the
  * server secret and the user id, and sign-in attempts are rate limited.
  * (Same idea as the approval-cookie HMAC in src/lib/auth/gate.ts, with its own label.)

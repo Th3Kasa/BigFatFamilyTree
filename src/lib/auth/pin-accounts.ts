@@ -14,7 +14,7 @@ import { isDuplicateIdentityError } from "@/lib/auth/pin-validation";
 import type { PinCandidate } from "@/lib/auth/pin-resolve";
 
 // The database and credential half of PIN sign-in, join and PIN changes
-// (lib/auth/pin-session.ts and pin-setup-session.ts hold the rules). Every
+// (src/lib/auth/pin-session.ts and pin-setup-session.ts hold the rules). Every
 // query here runs as app_service through withService: these lookups happen
 // before a session exists (or on Better Auth's own tables), exactly the reasons
 // the service role was used for them before.

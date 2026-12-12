@@ -52,7 +52,7 @@ import {
 import { errorMessage } from "@/lib/db/errors";
 
 // PIN sign-in, join and change. Server-only. The database and credential work
-// (app_service, Better Auth) lives in lib/auth/pin-accounts.ts; the rules live here.
+// (app_service, Better Auth) lives in src/lib/auth/pin-accounts.ts; the rules live here.
 //
 // Rules this file keeps:
 //  * a PIN is never logged, stored, put in a URL, an error or an audit entry;

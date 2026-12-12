@@ -36,7 +36,7 @@ function getLimiters() {
     auth: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(30, "1 m"), prefix: "rl:auth" }),
     // Email + password sign-in (POST /api/auth/sign-in/email): per IP in
     // middleware.ts, and per account (sha256 of the address) in a Better Auth
-    // before-hook (lib/auth/server.ts), consumed BEFORE the password is checked
+    // before-hook (src/lib/auth/server.ts), consumed BEFORE the password is checked
     // and reset by a successful sign-in. Addresses with no account count too.
     authSignIn: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, "1 m"), prefix: "rl:auth-signin" }),
     signInAccount: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, "15 m"), prefix: "rl:signin-acct" }),
@@ -51,7 +51,7 @@ function getLimiters() {
       limiter: Ratelimit.slidingWindow(20, "1 h"),
       prefix: "rl:upload",
     }),
-    // Profile photos (lib/storage/upload-actions.ts startPhotoUpload), per
+    // Profile photos (src/lib/storage/upload-actions.ts startPhotoUpload), per
     // member: one token per signed upload URL, each at most 5 MB. Its own
     // counter, so setting avatars across the tree doesn't eat timeline uploads.
     photoUpload: new Ratelimit({
@@ -79,7 +79,7 @@ function getLimiters() {
     // First-admin bootstrap (app/(auth)/login/actions.ts ensureBootstrapUser),
     // per client IP (sha256), taken before the allowlist is even checked.
     bootstrap: new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(10, "1 m"), prefix: "rl:bootstrap" }),
-    // PIN sign-in (lib/auth/pin-session.ts). pinFail / pinFailDay count tries
+    // PIN sign-in (src/lib/auth/pin-session.ts). pinFail / pinFailDay count tries
     // per account (consumed BEFORE the attempt, reset on success): 5 in 15
     // minutes locks it for the rest of the window; 10 in 24 hours locks it for
     // the rest of the day (an admin's Reset PIN clears both).

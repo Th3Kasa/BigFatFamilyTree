@@ -29,7 +29,7 @@ export const directoryColumns = {
 } as const;
 
 /**
- * The columns the full tree needs (= TREE_COLUMNS in lib/people/tree-columns.ts):
+ * The columns the full tree needs (= TREE_COLUMNS in src/lib/people/tree-columns.ts):
  * its canvas and its printed PDF always lay out from the same data.
  */
 export const treeColumns = {

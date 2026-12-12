@@ -6,7 +6,7 @@ import * as schema from "./schema";
 // One WebSocket Pool per connection string per server process (kept on
 // globalThis so dev hot reloads don't open a new pool each time). Both point at
 // Neon's pooled endpoint; every app query runs inside a short transaction
-// (lib/db/client.ts, lib/db/service.ts), which is what that pooler expects.
+// (src/lib/db/client.ts, src/lib/db/service.ts), which is what that pooler expects.
 
 export type Db = NeonDatabase<typeof schema>;
 /** A Drizzle transaction handle: what withUser / withAnon / withService pass to their callback. */

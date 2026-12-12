@@ -6,7 +6,7 @@ import { account } from "@/lib/db/schema";
 
 // The one place that writes a Better Auth credential row (provider
 // "credential", accountId = userId, which is what signInEmail looks up). The
-// hash is always produced by lib/auth/password.ts (scrypt); callers run this
+// hash is always produced by src/lib/auth/password.ts (scrypt); callers run this
 // inside their own app_service transaction.
 
 export const credentialOf = (userId: string) =>
