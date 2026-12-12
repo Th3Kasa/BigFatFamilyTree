@@ -143,24 +143,24 @@ describe("photo links for a page", () => {
 
 describe("every place that shows photos goes through the signer", () => {
   it.each([
-    "app/page.tsx",
-    "app/people/page.tsx",
-    "app/person/[id]/page.tsx",
-    "app/person/[id]/event/new/page.tsx",
-    "app/person/[id]/edit/page.tsx",
-    "app/relationships/page.tsx",
-    "lib/members/current-person.ts",
-    "lib/client/family-directory.ts",
+    "src/app/page.tsx",
+    "src/app/people/page.tsx",
+    "src/app/person/[id]/page.tsx",
+    "src/app/person/[id]/event/new/page.tsx",
+    "src/app/person/[id]/edit/page.tsx",
+    "src/app/relationships/page.tsx",
+    "src/lib/members/current-person.ts",
+    "src/lib/client/family-directory.ts",
   ])("%s", (file) => {
     expect(read(file)).toMatch(/withSignedPhotos|signRowPhotos/);
   });
   it("uploads store the path, not a public URL", () => {
-    for (const f of ["components/forms/PhotoUpload.tsx", "components/forms/AvatarPhotoUpload.tsx"]) {
+    for (const f of ["src/components/forms/PhotoUpload.tsx", "src/components/forms/AvatarPhotoUpload.tsx"]) {
       expect(read(f), f).not.toContain("getPublicUrl");
     }
   });
   it("the graph components were not touched", () => {
-    expect(read("components/graph/PersonNode.tsx")).toContain("person.photo_url");
+    expect(read("src/components/graph/PersonNode.tsx")).toContain("person.photo_url");
   });
 });
 
@@ -177,14 +177,14 @@ describe("invite redirect never uses the Host header", () => {
     else process.env.NEXT_PUBLIC_APP_URL = prev;
   });
   it("the module no longer reads request headers", () => {
-    expect(read("lib/members/account-admin.ts")).not.toMatch(/next\/headers|x-forwarded|\.get\("host"\)/);
+    expect(read("src/lib/members/account-admin.ts")).not.toMatch(/next\/headers|x-forwarded|\.get\("host"\)/);
   });
 });
 
 describe("bootstrap admin only creates the FIRST admin", () => {
-  const actions = read("app/(auth)/login/actions.ts");
-  const callback = read("app/(auth)/auth/callback/route.ts");
-  const helper = read("lib/auth/bootstrap-admin.ts");
+  const actions = read("src/app/(auth)/login/actions.ts");
+  const callback = read("src/app/(auth)/auth/callback/route.ts");
+  const helper = read("src/lib/auth/bootstrap-admin.ts");
 
   it("promotes only while there are zero admins", () => {
     expect(helper).toMatch(/\(await countAdmins\(svc\)\) !== 0\) return false/);

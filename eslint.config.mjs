@@ -6,7 +6,7 @@ const eslintConfig = [
     ignores: [
       ".next/**",
       "node_modules/**",
-      "dogfood-output/**",
+      "_archive/dogfood-output/**",
       "graphify-out/**",
       "next-env.d.ts",
     ],

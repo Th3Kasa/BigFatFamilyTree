@@ -70,13 +70,13 @@ describe("20260523000026_pin_login.sql", () => {
 
 describe("PIN code stays in step with the database and the brief", () => {
   it("the unique index name in code matches the migration", () => {
-    const code = read("lib/auth/pin-validation.ts");
+    const code = read("src/lib/auth/pin-validation.ts");
     expect(code).toContain('PIN_IDENTITY_INDEX = "profiles_pin_identity_uidx"');
     expect(sql).toContain("profiles_pin_identity_uidx");
   });
 
   it("accounts are created server-side with the agreed shape", () => {
-    const code = read("lib/auth/pin-session.ts");
+    const code = read("src/lib/auth/pin-session.ts");
     expect(code).toContain("auth.admin.createUser");
     expect(code).toContain("email_confirm: true");
     expect(code).toContain('login: "pin"');
@@ -87,11 +87,11 @@ describe("PIN code stays in step with the database and the brief", () => {
   });
 
   it("the HMAC key has its own label", () => {
-    expect(read("lib/auth/pin-crypto.ts")).toContain("`bff-pin:${secret}`");
+    expect(read("src/lib/auth/pin-crypto.ts")).toContain("`bff-pin:${secret}`");
   });
 
   it("no PIN reaches a log, an audit entry or an error message", () => {
-    for (const f of ["lib/auth/pin-session.ts", "lib/actions/pin.ts", "lib/auth/family-pin.ts"]) {
+    for (const f of ["src/lib/auth/pin-session.ts", "src/lib/actions/pin.ts", "src/lib/auth/family-pin.ts"]) {
       const code = read(f);
       const logLines = code.split("\n").filter((l) => /console\.(log|error|warn|info)/.test(l));
       for (const line of logLines) {
@@ -99,12 +99,12 @@ describe("PIN code stays in step with the database and the brief", () => {
         expect(withoutStrings, `${f}: ${line}`).not.toMatch(/(pin|oldPin|newPin|familyPin|expected|password)/);
       }
     }
-    const audit = read("lib/actions/pin.ts") + read("lib/auth/pin-session.ts");
+    const audit = read("src/lib/actions/pin.ts") + read("src/lib/auth/pin-session.ts");
     expect(audit).not.toMatch(/after: \{[^}]*\bpin\b[^}]*\}/);
   });
 
   it("limits fail closed for credentials and match the brief", () => {
-    const rl = read("lib/ratelimit/index.ts");
+    const rl = read("src/lib/ratelimit/index.ts");
     expect(rl).toContain('slidingWindow(20, "15 m")');
     expect(rl).toContain('fixedWindow(5, "15 m")');
     expect(rl).toContain('slidingWindow(10, "1 h")');
@@ -113,8 +113,8 @@ describe("PIN code stays in step with the database and the brief", () => {
   });
 
   it("sessions last about 90 days (rolling)", () => {
-    expect(read("lib/supabase/cookie-options.ts")).toContain("60 * 60 * 24 * 90");
-    for (const f of ["lib/supabase/server.ts", "lib/supabase/middleware.ts", "lib/supabase/client.ts"]) {
+    expect(read("src/lib/supabase/cookie-options.ts")).toContain("60 * 60 * 24 * 90");
+    for (const f of ["src/lib/supabase/server.ts", "src/lib/supabase/middleware.ts", "src/lib/supabase/client.ts"]) {
       expect(read(f), f).toContain("authCookieOptions");
     }
   });
