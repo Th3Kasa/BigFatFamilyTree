@@ -219,8 +219,12 @@ describe("the service-role key stays on the server", () => {
     return out;
   }
 
-  const files = ["app", "components", "lib"].flatMap((d) => walk(path.join(root, d)));
+  const files = ["src/app", "src/components", "src/lib"].flatMap((d) => walk(path.join(root, d)));
   const users = files.filter((f) => /createServiceClient|SUPABASE_SERVICE_ROLE_KEY/.test(readFileSync(f, "utf8")));
+
+  it("walks the source tree (a wrong root must not pass vacuously)", () => {
+    expect(files.length).toBeGreaterThan(0);
+  });
 
   it("finds the modules that use it", () => {
     expect(users.length).toBeGreaterThan(0);
@@ -229,7 +233,7 @@ describe("the service-role key stays on the server", () => {
   it.each(users.map((f) => path.relative(root, f).replace(/\\/g, "/")))("%s is server-only", (rel) => {
     const src = readFileSync(path.join(root, rel), "utf8");
     // env.ts only DESCRIBES the variable; it is validated server-side and never sent to the browser.
-    if (rel === "lib/env.ts") return;
+    if (rel === "src/lib/env.ts") return;
     const serverOnly = /^\s*import\s+["']server-only["'];?/m.test(src);
     const useServer = /^\s*["']use server["'];?/m.test(src);
     expect(serverOnly || useServer, `${rel} must import "server-only" or be a "use server" module`).toBe(true);
@@ -245,21 +249,21 @@ describe("the service-role key stays on the server", () => {
   });
 
   it("the account-admin module is the owner-only door and says so", () => {
-    const src = readFileSync(path.join(root, "lib/members/account-admin.ts"), "utf8");
+    const src = readFileSync(path.join(root, "src/lib/members/account-admin.ts"), "utf8");
     expect(src).toMatch(/import "server-only"/);
     expect(src).toContain("inviteUserByEmail");
     expect(src).toContain("deleteUser");
   });
 
   it("owner-only actions re-check is_super_admin on the server", () => {
-    const src = readFileSync(path.join(root, "lib/actions/members.ts"), "utf8");
+    const src = readFileSync(path.join(root, "src/lib/actions/members.ts"), "utf8");
     for (const fn of ["inviteMember", "deleteMember"]) {
       const start = src.indexOf(`export async function ${fn}(`);
       expect(start, fn).toBeGreaterThan(-1);
       const body = src.slice(start, start + 600);
       expect(body, fn).toContain("getSuperAdminContext()");
     }
-    const auth = readFileSync(path.join(root, "lib/members/auth.ts"), "utf8");
+    const auth = readFileSync(path.join(root, "src/lib/members/auth.ts"), "utf8");
     expect(auth).toContain("is_super_admin");
     expect(auth).toMatch(/import "server-only"/);
   });

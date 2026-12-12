@@ -87,9 +87,9 @@ describe("home page entry (landing page makes no data queries)", () => {
     expect(homeEntry({ signedIn: true, params: { from: "a" } })).toEqual({ kind: "app" }));
 });
 
-describe("app/page.tsx stays free of family data for guests", () => {
-  const src = readFileSync(path.resolve(__dirname, "../../app/page.tsx"), "utf8");
-  const landing = readFileSync(path.resolve(__dirname, "../../components/landing/Landing.tsx"), "utf8");
+describe("src/app/page.tsx stays free of family data for guests", () => {
+  const src = readFileSync(path.resolve(__dirname, "../../src/app/page.tsx"), "utf8");
+  const landing = readFileSync(path.resolve(__dirname, "../../src/components/landing/Landing.tsx"), "utf8");
 
   it("does not use the service-role client at all", () => {
     expect(src).not.toMatch(/createServiceClient|supabase\/service/);
